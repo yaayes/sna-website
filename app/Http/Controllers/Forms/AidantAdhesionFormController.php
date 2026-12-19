@@ -22,6 +22,8 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class AidantAdhesionFormController extends Controller
 {
+    private const PAYMENT_FORM_SESSION_KEY = 'adhesion_payment_form_id';
+
     public function show(): Response
     {
         $defaultCoupon = Coupon::validDefault();
@@ -126,18 +128,10 @@ class AidantAdhesionFormController extends Controller
     public function store(StoreAidantAdhesionFormRequest $request): RedirectResponse|SymfonyResponse
     {
         $validated = $request->validated();
-        $pendingFormId = $validated['pending_form_id'] ?? null;
-
-        // Resolve pending form from draft_token if pending_form_id was not explicitly provided
-        if (! $pendingFormId && ! empty($validated['draft_token'])) {
-            $draftForm = AidantAdhesionForm::where('draft_token', $validated['draft_token'])
-                ->where('status', AidantAdhesionForm::STATUS_DRAFT)
-                ->whereNull('draft_completed_at')
-                ->first();
-            if ($draftForm) {
-                $pendingFormId = $draftForm->id;
-            }
-        }
+        $reusableForm = $this->findReusableForm(
+            isset($validated['pending_form_id']) ? (int) $validated['pending_form_id'] : null,
+            $validated['draft_token'] ?? null,
+        );
 
         $aidants = $validated['aidants'] ?? [];
         $primaryAidant = $aidants[0] ?? [];
@@ -205,49 +199,57 @@ class AidantAdhesionFormController extends Controller
         $payload['draft_step'] = null;
         $payload['draft_saved_at'] = null;
 
-        $membershipFeeCents = config('cawl.membership_fee_cents');
-        $totalCents = max(0, $membershipFeeCents - $couponDiscountCents) + ($donAmountCents ?? 0);
+        $membershipFeeDueCents = max(0, (int) config('cawl.membership_fee_cents') - $couponDiscountCents);
+        $totalCents = $membershipFeeDueCents + ($donAmountCents ?? 0);
 
-        return DB::transaction(function () use ($payload, $pendingFormId, $coupon, $totalCents) {
-            if ($pendingFormId) {
-                $form = AidantAdhesionForm::find($pendingFormId);
+        // The adhesion only counts once its membership fee is paid. When a coupon covers the
+        // whole fee, the adhesion is complete even if the optional donation payment fails.
+        $status = $membershipFeeDueCents > 0
+            ? AidantAdhesionForm::STATUS_PENDING_PAYMENT
+            : AidantAdhesionForm::STATUS_COMPLETED;
+
+        return DB::transaction(function () use ($payload, $reusableForm, $coupon, $totalCents, $status) {
+            if ($reusableForm) {
+                $form = $reusableForm;
+                $submission = $form->submission;
 
                 // Only reuse if this submission is pending (not already captured)
-                if ($form) {
-                    $submission = $form->submission;
-                    $isCaptured = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
+                $isCaptured = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
 
-                    if (! $isCaptured) {
-                        $form->update(array_merge($payload, [
-                            'status' => AidantAdhesionForm::STATUS_COMPLETED,
-                            'draft_completed_at' => now(),
-                        ]));
-                        $form->refresh();
+                if (! $isCaptured) {
+                    $isFirstSubmission = $form->status === AidantAdhesionForm::STATUS_DRAFT;
+                    $previousCouponCode = $form->coupon_code;
 
-                        // Only increment coupon uses_count if the coupon changed
-                        if ($coupon && $form->coupon_code !== $coupon->code) {
-                            $coupon->increment('uses_count');
-                        }
+                    $form->update(array_merge($payload, [
+                        'status' => $status,
+                        'draft_completed_at' => now(),
+                    ]));
+                    $form->refresh();
 
-                        if (! $submission) {
-                            $submission = FormSubmission::create([
-                                'email' => $form->email,
-                                'type' => 'adhesion',
-                                'formable_type' => AidantAdhesionForm::class,
-                                'formable_id' => $form->id,
-                                'access_token' => Str::random(64),
-                                'token_expires_at' => now()->addDays(30),
-                            ]);
-                        }
-
-                        return $this->redirectToPaymentOrSuccess($form, $submission, $totalCents);
+                    // Count a coupon use when a draft is submitted for the first time, or when a
+                    // payment retry switches to another coupon; a plain retry is not a new use.
+                    if ($coupon && ($isFirstSubmission || $previousCouponCode !== $coupon->code)) {
+                        $coupon->increment('uses_count');
                     }
+
+                    if (! $submission) {
+                        $submission = FormSubmission::create([
+                            'email' => $form->email,
+                            'type' => 'adhesion',
+                            'formable_type' => AidantAdhesionForm::class,
+                            'formable_id' => $form->id,
+                            'access_token' => Str::random(64),
+                            'token_expires_at' => now()->addDays(30),
+                        ]);
+                    }
+
+                    return $this->redirectToPaymentOrSuccess($form, $submission, $totalCents);
                 }
             }
 
             // Fresh submission
             $form = AidantAdhesionForm::create(array_merge($payload, [
-                'status' => AidantAdhesionForm::STATUS_COMPLETED,
+                'status' => $status,
                 'draft_completed_at' => now(),
             ]));
 
@@ -268,6 +270,36 @@ class AidantAdhesionFormController extends Controller
         });
     }
 
+    /**
+     * Resolve the existing form a submission may update instead of creating a new one.
+     *
+     * A form is only reusable by the visitor who owns it: a draft through its secret draft
+     * token, or the form this session was just sent to pay for. The client-supplied
+     * pending_form_id alone is never trusted.
+     */
+    private function findReusableForm(?int $pendingFormId, ?string $draftToken): ?AidantAdhesionForm
+    {
+        if ($draftToken) {
+            $draftForm = AidantAdhesionForm::where('draft_token', $draftToken)
+                ->where('status', AidantAdhesionForm::STATUS_DRAFT)
+                ->whereNull('draft_completed_at')
+                ->first();
+
+            if ($draftForm && ($pendingFormId === null || $draftForm->id === $pendingFormId)) {
+                return $draftForm;
+            }
+        }
+
+        if ($pendingFormId !== null && $pendingFormId === session(self::PAYMENT_FORM_SESSION_KEY)) {
+            return AidantAdhesionForm::query()
+                ->whereKey($pendingFormId)
+                ->whereIn('status', [AidantAdhesionForm::STATUS_PENDING_PAYMENT, AidantAdhesionForm::STATUS_COMPLETED])
+                ->first();
+        }
+
+        return null;
+    }
+
     private function redirectToPaymentOrSuccess(AidantAdhesionForm $form, FormSubmission $submission, int $totalCents): RedirectResponse|SymfonyResponse
     {
         if ($totalCents > 0) {
@@ -286,6 +318,8 @@ class AidantAdhesionFormController extends Controller
                 'currency' => 'EUR',
                 'status' => 'pending',
             ]);
+
+            session()->put(self::PAYMENT_FORM_SESSION_KEY, $form->id);
 
             return Inertia::location($checkout['redirect_url']);
         }

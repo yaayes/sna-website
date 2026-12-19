@@ -148,7 +148,8 @@ class AdhesionFormCouponTest extends TestCase
             'draft_token' => $newDraftToken,
         ]);
 
-        $response = $this->post(route('forms.adhesion.store'), $payload);
+        $response = $this->withSession(['adhesion_payment_form_id' => $form->id])
+            ->post(route('forms.adhesion.store'), $payload);
 
         // Should not throw; the original form should be reused and draft_token cleared.
         $response->assertStatus(302);
@@ -171,6 +172,7 @@ class AdhesionFormCouponTest extends TestCase
             'wants_info' => false,
             'consents_rgpd' => true,
             'declaration_honneur' => true,
+            'status' => AidantAdhesionForm::STATUS_PENDING_PAYMENT,
         ]);
         $submission = FormSubmission::create([
             'email' => $form->email,
@@ -189,7 +191,8 @@ class AdhesionFormCouponTest extends TestCase
 
         $payload = $this->validFormPayload(['pending_form_id' => $form->id]);
 
-        $this->post(route('forms.adhesion.store'), $payload);
+        $this->withSession(['adhesion_payment_form_id' => $form->id])
+            ->post(route('forms.adhesion.store'), $payload);
 
         // Should not have created a new form
         $this->assertEquals(1, AidantAdhesionForm::count());
@@ -210,6 +213,7 @@ class AdhesionFormCouponTest extends TestCase
             'consents_rgpd' => true,
             'declaration_honneur' => true,
             'don_amount_cents' => 3000,
+            'status' => AidantAdhesionForm::STATUS_PENDING_PAYMENT,
         ]);
 
         $submission = FormSubmission::create([
@@ -228,10 +232,11 @@ class AdhesionFormCouponTest extends TestCase
             'hosted_checkout_id' => 'HCO-TEST-002',
         ]);
 
-        $this->post(route('forms.adhesion.store'), $this->validFormPayload([
-            'pending_form_id' => $form->id,
-            'don_amount' => '',
-        ]));
+        $this->withSession(['adhesion_payment_form_id' => $form->id])
+            ->post(route('forms.adhesion.store'), $this->validFormPayload([
+                'pending_form_id' => $form->id,
+                'don_amount' => '',
+            ]));
 
         $this->assertEquals(1, AidantAdhesionForm::count());
         $this->assertNull($form->fresh()->don_amount_cents);

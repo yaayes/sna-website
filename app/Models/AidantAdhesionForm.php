@@ -13,6 +13,8 @@ class AidantAdhesionForm extends Model
 
     public const STATUS_DRAFT = 'draft';
 
+    public const STATUS_PENDING_PAYMENT = 'pending_payment';
+
     public const STATUS_COMPLETED = 'completed';
 
     protected $fillable = [
@@ -82,5 +84,13 @@ class AidantAdhesionForm extends Model
     public function submission(): MorphOne
     {
         return $this->morphOne(FormSubmission::class, 'formable');
+    }
+
+    /**
+     * Membership fee left to pay once the coupon discount is applied (donation excluded).
+     */
+    public function membershipFeeDueCents(): int
+    {
+        return max(0, (int) config('cawl.membership_fee_cents') - (int) ($this->coupon_discount_cents ?? 0));
     }
 }
