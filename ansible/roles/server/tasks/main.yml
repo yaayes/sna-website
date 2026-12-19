@@ -347,10 +347,18 @@
     name: supervisor
     state: present
 
-- name: Deploy Laravel queue worker supervisor config
+# Queues are processed by Horizon (the deploy script restarts it with horizon:terminate),
+# so the plain queue:work programs must not run alongside it.
+- name: Remove legacy queue:work supervisor config
+  file:
+    path: '/etc/supervisor/conf.d/{{ app_name }}-worker.conf'
+    state: absent
+  notify: Reload Supervisor
+
+- name: Deploy Horizon supervisor config
   template:
-    src: supervisor-worker.conf.j2
-    dest: '/etc/supervisor/conf.d/{{ app_name }}-worker.conf'
+    src: supervisor-horizon.conf.j2
+    dest: '/etc/supervisor/conf.d/{{ app_name }}-horizon.conf'
     owner: root
     group: root
     mode: '0644'
@@ -361,6 +369,13 @@
     name: supervisor
     enabled: true
     state: started
+
+# ─── Laravel scheduler ───────────────────────────────────────────────────────
+- name: Run the Laravel scheduler every minute
+  cron:
+    name: 'Laravel scheduler {{ app_domain }}'
+    job: 'cd {{ app_path }} && php{{ php_version }} artisan schedule:run >> /dev/null 2>&1'
+    user: '{{ app_user }}'
 
 # ─── Sudoers — passwordless PHP-FPM reload for deploy script ─────────────────
 - name: Allow {{ app_user }} to reload PHP-FPM without password
