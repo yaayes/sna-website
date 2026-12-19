@@ -1,0 +1,86 @@
+<?php
+
+namespace App\Models;
+
+use Database\Factories\MemberFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
+
+/**
+ * A person who joined the SNA, identified by email and name: two people sharing one email
+ * (e.g. both parents of the same child) are two members, while the same person submitting
+ * the adhesion form several times stays one member.
+ */
+class Member extends Model
+{
+    /** @use HasFactory<MemberFactory> */
+    use HasFactory;
+
+    protected $fillable = [
+        'email',
+        'name_key',
+        'prenom',
+        'nom',
+    ];
+
+    public function adhesionForms(): HasMany
+    {
+        return $this->hasMany(AidantAdhesionForm::class);
+    }
+
+    public function memberships(): HasMany
+    {
+        return $this->hasMany(Membership::class);
+    }
+
+    /**
+     * The member's most recent completed adhesion form, used to pre-fill renewals.
+     */
+    public function latestAdhesionForm(): ?AidantAdhesionForm
+    {
+        return $this->adhesionForms()
+            ->where('status', AidantAdhesionForm::STATUS_COMPLETED)
+            ->latest('created_at')
+            ->latest('id')
+            ->first();
+    }
+
+    public static function normalizeEmail(?string $email): string
+    {
+        return Str::lower(trim((string) $email));
+    }
+
+    /**
+     * Accent-, case- and order-insensitive key for a person's first and last name.
+     */
+    public static function nameKey(?string $prenom, ?string $nom): string
+    {
+        $parts = array_map(
+            fn (?string $part): string => preg_replace('/[^a-z0-9]/', '', Str::lower(Str::ascii((string) $part))),
+            [$prenom, $nom],
+        );
+
+        sort($parts);
+
+        return implode('|', $parts);
+    }
+
+    /**
+     * Find or create the member who filled in an adhesion form.
+     */
+    public static function forAdhesionForm(AidantAdhesionForm $form): self
+    {
+        return self::firstOrCreate(
+            [
+                'email' => self::normalizeEmail($form->email),
+                'name_key' => self::nameKey($form->prenom, $form->nom),
+            ],
+            [
+                'prenom' => trim((string) $form->prenom),
+                'nom' => trim((string) $form->nom),
+            ],
+        );
+    }
+}
