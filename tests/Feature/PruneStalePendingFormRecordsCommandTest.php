@@ -54,7 +54,7 @@ class PruneStalePendingFormRecordsCommandTest extends TestCase
         $this->markAsStale($staleNotifiedPartenaire, 20);
 
         $this->artisan('app:prune-stale-pending-form-records')
-            ->expectsOutput('Pruned 1 stale soutien record(s) and 1 stale partenaire record(s).')
+            ->expectsOutput('Pruned 1 stale soutien record(s), 1 stale partenaire record(s) and 0 unpaid adhesion record(s).')
             ->assertExitCode(0);
 
         $this->assertDatabaseMissing('soutien_forms', ['id' => $stalePendingSoutien->id]);

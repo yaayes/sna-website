@@ -37,6 +37,13 @@ class AidantAdhesionFormFactory extends Factory
         ]);
     }
 
+    public function pendingPayment(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'status' => AidantAdhesionForm::STATUS_PENDING_PAYMENT,
+        ]);
+    }
+
     public function completed(): static
     {
         return $this->state(fn (array $attributes) => [

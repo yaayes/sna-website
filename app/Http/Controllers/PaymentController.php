@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Models\AidantAdhesionForm;
+use App\Models\FormSubmission;
 use App\Models\PartenaireForm;
 use App\Models\Payment;
 use App\Models\SoutienForm;
@@ -53,13 +55,14 @@ class PaymentController extends Controller
             $payment->refresh();
         }
 
+        $submission = $payment->formSubmission()->with('formable')->first();
+
+        if ($submission) {
+            (new SyncAdhesionFormPaymentStatus)($submission);
+            $this->notifyWhenSubmissionIsValid($submission, $payment);
+        }
+
         if ($payment->isSuccessful()) {
-            $submission = $payment->formSubmission()->with('formable')->first();
-
-            if ($submission) {
-                (new NotifyOnFormSubmissionCreated)($submission);
-            }
-
             return Inertia::render('payment/success', [
                 'amountEuros' => $payment->amountEuros(),
                 'merchantReference' => $payment->merchant_reference,
@@ -67,7 +70,6 @@ class PaymentController extends Controller
         }
 
         // Flash form prefill data so the user can retry with their data intact
-        $submission = $payment->formSubmission()->with('formable')->first();
         $form = $submission?->formable;
         $formType = $submission?->type;
 
@@ -136,9 +138,32 @@ class PaymentController extends Controller
             if (strtoupper($rawStatus) === 'PENDING_CAPTURE' && $paymentId) {
                 $this->cawlPaymentService->capturePayment($paymentId, $record->amount_cents);
             }
+
+            $submission = $record->formSubmission()->with('formable')->first();
+
+            if ($submission) {
+                (new SyncAdhesionFormPaymentStatus)($submission);
+                $this->notifyWhenSubmissionIsValid($submission, $record);
+            }
         }
 
         return response()->noContent();
+    }
+
+    /**
+     * Send the confirmation emails once the submission is valid: its payment succeeded, or it is an
+     * adhesion whose fee was covered by a coupon (only the optional donation failed). Sending is
+     * idempotent, so the return page and the webhook can both call it.
+     */
+    private function notifyWhenSubmissionIsValid(FormSubmission $submission, Payment $payment): void
+    {
+        $form = $submission->formable;
+        $isCompletedAdhesion = $form instanceof AidantAdhesionForm
+            && $form->status === AidantAdhesionForm::STATUS_COMPLETED;
+
+        if ($payment->isSuccessful() || $isCompletedAdhesion) {
+            (new NotifyOnFormSubmissionCreated)($submission);
+        }
     }
 
     private function mapStatus(string $cawlStatus): string

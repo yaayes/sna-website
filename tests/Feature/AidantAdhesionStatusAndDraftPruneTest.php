@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Models\AidantAdhesionForm;
 use App\Models\User;
+use App\Services\CawlPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Mockery\MockInterface;
 use Tests\TestCase;
 
 class AidantAdhesionStatusAndDraftPruneTest extends TestCase
@@ -61,9 +63,10 @@ class AidantAdhesionStatusAndDraftPruneTest extends TestCase
         ]);
     }
 
-    public function test_final_submission_marks_record_as_completed(): void
+    public function test_final_submission_marks_record_as_completed_when_nothing_is_due(): void
     {
         Http::fake();
+        config(['cawl.membership_fee_cents' => 0]);
 
         $draftResponse = $this->postJson(route('forms.adhesion.draft.save'), [
             'step' => 5,
@@ -87,6 +90,40 @@ class AidantAdhesionStatusAndDraftPruneTest extends TestCase
         $this->assertDatabaseHas('aidant_adhesion_forms', [
             'id' => $draftId,
             'status' => AidantAdhesionForm::STATUS_COMPLETED,
+        ]);
+    }
+
+    public function test_final_submission_marks_record_as_pending_payment_when_fee_is_due(): void
+    {
+        config(['cawl.membership_fee_cents' => 2000]);
+
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco_draft_due',
+                'redirect_url' => 'https://payment.example/checkout',
+                'returnmac' => 'mac',
+            ]);
+        });
+
+        $draftResponse = $this->postJson(route('forms.adhesion.draft.save'), [
+            'step' => 5,
+            'aidants' => [[
+                'nom' => 'Aidant',
+                'prenom' => 'Test',
+                'email' => 'test.pending@example.fr',
+                'aidant_type' => 'parent_handicap',
+            ]],
+            'aides' => [[]],
+            'declaration_honneur' => true,
+        ]);
+
+        $this->post(route('forms.adhesion.store'), $this->validFormPayload([
+            'draft_token' => $draftResponse->json('draft_token'),
+        ]));
+
+        $this->assertDatabaseHas('aidant_adhesion_forms', [
+            'id' => $draftResponse->json('draft_id'),
+            'status' => AidantAdhesionForm::STATUS_PENDING_PAYMENT,
         ]);
     }
 

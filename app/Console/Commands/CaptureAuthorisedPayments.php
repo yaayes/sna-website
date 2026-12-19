@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Models\Payment;
 use App\Services\CawlPaymentService;
 use Illuminate\Console\Command;
@@ -132,11 +133,14 @@ class CaptureAuthorisedPayments extends Command
                     ));
                 }
 
+                $this->syncAdhesionFormStatus($payment);
+
                 return;
             }
 
             $this->cawlPaymentService->capturePayment($payment->cawl_payment_id, $payment->amount_cents);
             $payment->update(['status' => 'captured', 'status_code' => $result['status_code']]);
+            $this->syncAdhesionFormStatus($payment);
             $captured++;
         } catch (Throwable $e) {
             $failed++;
@@ -147,6 +151,19 @@ class CaptureAuthorisedPayments extends Command
                 $payment->merchant_reference,
                 $e->getMessage(),
             ));
+        }
+    }
+
+    /**
+     * Keep the adhesion form status in step with the payment (completed once paid, back to
+     * pending payment when an authorisation expires).
+     */
+    private function syncAdhesionFormStatus(Payment $payment): void
+    {
+        $submission = $payment->formSubmission()->with('formable')->first();
+
+        if ($submission) {
+            (new SyncAdhesionFormPaymentStatus)($submission);
         }
     }
 
