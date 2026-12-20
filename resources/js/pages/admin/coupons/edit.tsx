@@ -7,12 +7,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
+import { COUPON_SCOPE_DEFAULT_HINTS, COUPON_SCOPE_DESCRIPTIONS, COUPON_SCOPE_LABELS } from '@/lib/coupon-scope';
+import type { CouponScope } from '@/lib/coupon-scope';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
 
 interface Coupon {
     id: number;
     code: string;
+    scope: CouponScope;
     description: string | null;
     discount_euros: string;
     max_uses: number | null;
@@ -119,6 +122,14 @@ export default function CouponEditPage({ coupon }: Props) {
                         </div>
 
                         <div className="space-y-2">
+                            <Label htmlFor="scope">Usage</Label>
+                            <Input id="scope" value={COUPON_SCOPE_LABELS[coupon.scope]} disabled />
+                            <p className="text-xs text-muted-foreground">
+                                {COUPON_SCOPE_DESCRIPTIONS[coupon.scope]} L'usage ne peut plus être modifié après la création du coupon.
+                            </p>
+                        </div>
+
+                        <div className="space-y-2">
                             <Label htmlFor="description">Description (optionnel)</Label>
                             <Textarea
                                 id="description"
@@ -214,9 +225,7 @@ export default function CouponEditPage({ coupon }: Props) {
                             />
                             <span>
                                 Coupon par défaut{' '}
-                                <span className="text-muted-foreground">
-                                    (pré-rempli automatiquement dans le formulaire d'adhésion)
-                                </span>
+                                <span className="text-muted-foreground">({COUPON_SCOPE_DEFAULT_HINTS[coupon.scope]})</span>
                             </span>
                         </label>
                     </div>

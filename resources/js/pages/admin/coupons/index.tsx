@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
+import { COUPON_SCOPE_LABELS } from '@/lib/coupon-scope';
+import type { CouponScope } from '@/lib/coupon-scope';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
 
@@ -17,6 +19,7 @@ const breadcrumbs: BreadcrumbItem[] = [
 type CouponItem = {
     id: number;
     code: string;
+    scope: CouponScope;
     description: string | null;
     discount_euros: string;
     max_uses: number | null;
@@ -74,6 +77,7 @@ export default function CouponsIndex({
                     <TableHeader>
                         <TableRow>
                             <TableHead>Code</TableHead>
+                            <TableHead>Usage</TableHead>
                             <TableHead>Description</TableHead>
                             <TableHead>Réduction</TableHead>
                             <TableHead>Utilisations</TableHead>
@@ -85,7 +89,7 @@ export default function CouponsIndex({
                     <TableBody>
                         {coupons.data.length === 0 && (
                             <TableRow>
-                                <TableCell colSpan={7} className="py-10 text-center text-muted-foreground">
+                                <TableCell colSpan={8} className="py-10 text-center text-muted-foreground">
                                     Aucun coupon trouvé.
                                 </TableCell>
                             </TableRow>
@@ -96,11 +100,16 @@ export default function CouponsIndex({
                                     <span className="flex items-center gap-1.5">
                                         {coupon.code}
                                         {coupon.is_default && (
-                                            <span title="Coupon par défaut">
+                                            <span title={`Coupon par défaut (${COUPON_SCOPE_LABELS[coupon.scope].toLowerCase()})`}>
                                                 <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
                                             </span>
                                         )}
                                     </span>
+                                </TableCell>
+                                <TableCell>
+                                    <Badge variant={coupon.scope === 'renewal' ? 'secondary' : 'outline'}>
+                                        {COUPON_SCOPE_LABELS[coupon.scope]}
+                                    </Badge>
                                 </TableCell>
                                 <TableCell className="text-sm text-muted-foreground">{coupon.description ?? '—'}</TableCell>
                                 <TableCell className="font-medium">{coupon.discount_euros} €</TableCell>
