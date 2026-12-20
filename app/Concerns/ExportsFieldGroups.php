@@ -28,6 +28,7 @@ trait ExportsFieldGroups
             'date_from' => $validated['date_from'] ?? null,
             'date_to' => $validated['date_to'] ?? null,
             'payment_status' => $validated['payment_status'] ?? null,
+            'year' => isset($validated['year']) ? (int) $validated['year'] : null,
         ], fn ($value): bool => $value !== null);
 
         $filename = $filenamePrefix.'-'.now()->format('Y-m-d').'.'.$validated['format'];

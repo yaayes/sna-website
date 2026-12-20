@@ -5,6 +5,13 @@ import FieldGroupExportDialog from '@/components/field-group-export-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
+import {
     Table,
     TableBody,
     TableCell,
@@ -64,30 +71,75 @@ type Paginated<T> = {
 export default function AdhesionIndex({
     entries,
     filters,
+    years,
     fieldGroups,
 }: {
     entries: Paginated<AdhesionEntry>;
-    filters: { search: string };
+    filters: { search: string; year: number | null };
+    years: number[];
     fieldGroups: { key: string; label: string }[];
 }) {
+    const showYear = (year: string) => {
+        router.get(
+            admin.adhesion.index().url,
+            {
+                ...(filters.search ? { search: filters.search } : {}),
+                ...(year !== 'all' ? { year } : {}),
+            },
+            { preserveState: true, replace: true },
+        );
+    };
+
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title="Admin — Formulaires Adhésion" />
             <AdminTableWrapper
                 title="Formulaires Adhésion Aidants"
-                description={`${entries.total} soumission${entries.total !== 1 ? 's' : ''} au total.`}
+                description={
+                    filters.year
+                        ? `${entries.total} membre${entries.total !== 1 ? 's' : ''} en ${filters.year} (un formulaire par membre).`
+                        : `${entries.total} soumission${entries.total !== 1 ? 's' : ''} au total.`
+                }
                 search={filters.search ?? ''}
                 searchPlaceholder="Rechercher par email, réf, nom, prénom, téléphone…"
                 searchUrl={admin.adhesion.index}
+                query={
+                    filters.year ? { year: String(filters.year) } : undefined
+                }
                 pagination={entries}
                 actions={
-                    <FieldGroupExportDialog
-                        fieldGroups={fieldGroups}
-                        exportUrl={admin.adhesion.export.url}
-                        search={filters.search ?? ''}
-                        title="Exporter les formulaires d'adhésion"
-                        paymentStatusFilter
-                    />
+                    <>
+                        <Select
+                            value={filters.year ? String(filters.year) : 'all'}
+                            onValueChange={showYear}
+                        >
+                            <SelectTrigger
+                                className="h-9 w-52"
+                                aria-label="Année d'adhésion"
+                            >
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent align="end">
+                                <SelectItem value="all">
+                                    Tous les formulaires
+                                </SelectItem>
+                                {years.map((year) => (
+                                    <SelectItem key={year} value={String(year)}>
+                                        Membres {year}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <FieldGroupExportDialog
+                            fieldGroups={fieldGroups}
+                            exportUrl={admin.adhesion.export.url}
+                            search={filters.search ?? ''}
+                            title="Exporter les formulaires d'adhésion"
+                            paymentStatusFilter
+                            membershipYears={years}
+                            membershipYear={filters.year}
+                        />
+                    </>
                 }
             >
                 <Table>

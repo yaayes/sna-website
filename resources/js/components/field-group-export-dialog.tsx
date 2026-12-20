@@ -49,6 +49,8 @@ export default function FieldGroupExportDialog({
     title = 'Exporter les données',
     description = 'Choisissez le format et les groupes de champs à inclure dans l’export.',
     paymentStatusFilter = false,
+    membershipYears,
+    membershipYear = null,
 }: {
     fieldGroups: FieldGroup[];
     exportUrl: (options: { query: ExportQuery }) => string;
@@ -56,6 +58,10 @@ export default function FieldGroupExportDialog({
     title?: string;
     description?: string;
     paymentStatusFilter?: boolean;
+    /** Years offered by the membership-year filter; the filter is hidden when omitted. */
+    membershipYears?: number[];
+    /** Year preselected when the dialog opens (the list's current year filter). */
+    membershipYear?: number | null;
 }) {
     const allKeys = useMemo(
         () => fieldGroups.map((group) => group.key),
@@ -69,6 +75,15 @@ export default function FieldGroupExportDialog({
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo] = useState('');
     const [paymentStatus, setPaymentStatus] = useState('all');
+    const [selectedYear, setSelectedYear] = useState('all');
+
+    const handleOpenChange = (isOpen: boolean) => {
+        if (isOpen) {
+            setSelectedYear(membershipYear ? String(membershipYear) : 'all');
+        }
+
+        setOpen(isOpen);
+    };
 
     const allChecked = selected.length === allKeys.length;
     const canSubmit = selected.length > 0;
@@ -111,12 +126,16 @@ export default function FieldGroupExportDialog({
             query.payment_status = paymentStatus;
         }
 
+        if (membershipYears && selectedYear !== 'all') {
+            query.year = selectedYear;
+        }
+
         window.location.href = exportUrl({ query });
         setOpen(false);
     };
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogTrigger asChild>
                 <Button variant="outline" size="sm">
                     <Download className="h-4 w-4" />
@@ -239,6 +258,38 @@ export default function FieldGroupExportDialog({
                                 />
                             </div>
                         </div>
+                        {membershipYears && (
+                            <div className="grid gap-1.5">
+                                <Label
+                                    htmlFor="export-membership-year"
+                                    className="text-xs text-muted-foreground"
+                                >
+                                    Année d'adhésion
+                                </Label>
+                                <Select
+                                    value={selectedYear}
+                                    onValueChange={setSelectedYear}
+                                >
+                                    <SelectTrigger id="export-membership-year">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">
+                                            Tous les formulaires
+                                        </SelectItem>
+                                        {membershipYears.map((year) => (
+                                            <SelectItem
+                                                key={year}
+                                                value={String(year)}
+                                            >
+                                                Membres {year} (une ligne par
+                                                membre)
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
                         {paymentStatusFilter && (
                             <div className="grid gap-1.5">
                                 <Label

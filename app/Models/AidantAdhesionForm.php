@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use App\Concerns\HasRef;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 
 class AidantAdhesionForm extends Model
@@ -85,6 +87,22 @@ class AidantAdhesionForm extends Model
     public function member(): BelongsTo
     {
         return $this->belongsTo(Member::class);
+    }
+
+    /**
+     * The membership this form is the anchor of, if any (one per member and year).
+     */
+    public function membership(): HasOne
+    {
+        return $this->hasOne(Membership::class);
+    }
+
+    /**
+     * Keep only the forms that anchor a membership of the given year: one row per member.
+     */
+    public function scopeAnchoringMembershipOf(Builder $query, int $year): void
+    {
+        $query->whereHas('membership', fn (Builder $membership) => $membership->where('year', $year));
     }
 
     public function submission(): MorphOne

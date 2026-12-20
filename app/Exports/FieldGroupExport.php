@@ -23,7 +23,7 @@ abstract class FieldGroupExport implements FromQuery, ShouldAutoSize, WithHeadin
 
     /**
      * @param  array<int, string>  $groups  Selected field-group keys.
-     * @param  array{search?: string|null, date_from?: string|null, date_to?: string|null, payment_status?: string|null}  $filters
+     * @param  array{search?: string|null, date_from?: string|null, date_to?: string|null, payment_status?: string|null, year?: int|null}  $filters
      */
     public function __construct(
         protected readonly array $groups,
