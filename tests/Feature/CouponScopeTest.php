@@ -71,7 +71,7 @@ class CouponScopeTest extends TestCase
 
     public function test_adhesion_form_gives_the_generic_message_for_an_expired_renewal_coupon(): void
     {
-        Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10', 'expires_at' => now()->subDay()]);
+        Coupon::factory()->forRenewal()->expired()->create(['code' => 'RENOUV10']);
 
         $this->getJson(route('forms.adhesion.validate-coupon', ['code' => 'RENOUV10']))
             ->assertOk()

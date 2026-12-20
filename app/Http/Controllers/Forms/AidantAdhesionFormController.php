@@ -45,14 +45,14 @@ class AidantAdhesionFormController extends Controller
             return response()->json(['valid' => false, 'message' => 'Veuillez saisir un code coupon.']);
         }
 
-        $coupon = Coupon::findValidForScope($code, Coupon::SCOPE_ADHESION);
+        $coupon = Coupon::where('code', $code)->first();
 
-        if (! $coupon) {
-            if (Coupon::findValidForScope($code, Coupon::SCOPE_RENEWAL)) {
-                return response()->json(['valid' => false, 'message' => "Ce code coupon est réservé au renouvellement d'adhésion : utilisez le lien reçu par email."]);
-            }
-
+        if (! $coupon?->isValid()) {
             return response()->json(['valid' => false, 'message' => 'Ce code coupon est invalide ou expiré.']);
+        }
+
+        if ($coupon->scope === Coupon::SCOPE_RENEWAL) {
+            return response()->json(['valid' => false, 'message' => "Ce code coupon est réservé au renouvellement d'adhésion : utilisez le lien reçu par email."]);
         }
 
         return response()->json([
