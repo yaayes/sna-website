@@ -19,6 +19,7 @@ class CouponFactory extends Factory
     {
         return [
             'code' => strtoupper($this->faker->unique()->lexify('??????')),
+            'scope' => Coupon::SCOPE_ADHESION,
             'description' => $this->faker->optional()->sentence(),
             'discount_cents' => 2000,
             'max_uses' => null,
@@ -27,6 +28,11 @@ class CouponFactory extends Factory
             'is_active' => true,
             'is_default' => false,
         ];
+    }
+
+    public function forRenewal(): static
+    {
+        return $this->state(['scope' => Coupon::SCOPE_RENEWAL]);
     }
 
     public function asDefault(): static

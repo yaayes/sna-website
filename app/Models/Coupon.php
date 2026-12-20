@@ -11,8 +11,17 @@ class Coupon extends Model
     /** @use HasFactory<CouponFactory> */
     use HasFactory;
 
+    /** Usable on the adhesion form (new members). */
+    public const SCOPE_ADHESION = 'adhesion';
+
+    /** Usable when an existing member renews their membership. */
+    public const SCOPE_RENEWAL = 'renewal';
+
+    public const SCOPES = [self::SCOPE_ADHESION, self::SCOPE_RENEWAL];
+
     protected $fillable = [
         'code',
+        'scope',
         'description',
         'discount_cents',
         'max_uses',
@@ -32,11 +41,27 @@ class Coupon extends Model
     }
 
     /**
-     * Returns the default coupon only if it is currently valid, otherwise null.
+     * Returns the default coupon of a scope only if it is currently valid, otherwise null.
      */
-    public static function validDefault(): ?self
+    public static function validDefault(string $scope = self::SCOPE_ADHESION): ?self
     {
-        $coupon = self::where('is_default', true)->first();
+        $coupon = self::where('is_default', true)->where('scope', $scope)->first();
+
+        return $coupon?->isValid() ? $coupon : null;
+    }
+
+    /**
+     * Find a coupon by code that is currently valid for the given scope, otherwise null.
+     */
+    public static function findValidForScope(?string $code, string $scope): ?self
+    {
+        $code = strtoupper(trim((string) $code));
+
+        if ($code === '') {
+            return null;
+        }
+
+        $coupon = self::where('code', $code)->where('scope', $scope)->first();
 
         return $coupon?->isValid() ? $coupon : null;
     }

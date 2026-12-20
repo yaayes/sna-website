@@ -83,6 +83,7 @@ class CouponTest extends TestCase
 
         $response = $this->post(route('admin.coupons.store'), [
             'code' => 'SECOND',
+            'scope' => Coupon::SCOPE_ADHESION,
             'discount_euros' => '20.00',
             'is_active' => true,
             'is_default' => true,
@@ -104,6 +105,7 @@ class CouponTest extends TestCase
 
         $response = $this->patch(route('admin.coupons.update', $second), [
             'code' => 'BETA',
+            'scope' => Coupon::SCOPE_ADHESION,
             'discount_euros' => '20.00',
             'is_active' => true,
             'is_default' => true,
@@ -124,6 +126,7 @@ class CouponTest extends TestCase
 
         $this->patch(route('admin.coupons.update', $coupon), [
             'code' => 'LONE',
+            'scope' => Coupon::SCOPE_ADHESION,
             'discount_euros' => '20.00',
             'is_active' => true,
             'is_default' => false,

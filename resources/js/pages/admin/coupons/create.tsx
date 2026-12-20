@@ -2,11 +2,14 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import CouponScopeSelect from '@/components/coupon-scope-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
+import { COUPON_SCOPE_DEFAULT_HINTS } from '@/lib/coupon-scope';
+import type { CouponScope } from '@/lib/coupon-scope';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
 
@@ -50,6 +53,7 @@ const toDisplayDate = (value: string): string => {
 export default function CouponCreatePage() {
     const { data, setData, submit, processing, errors, transform } = useForm({
         code: '',
+        scope: 'adhesion' as CouponScope,
         description: '',
         discount_euros: '20.00',
         max_uses: '',
@@ -80,7 +84,7 @@ export default function CouponCreatePage() {
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Nouveau coupon</h1>
                         <p className="mt-1 text-sm text-muted-foreground">
-                            Créez un code de réduction pour le formulaire d'adhésion.
+                            Créez un code de réduction pour l'adhésion ou le renouvellement.
                         </p>
                     </div>
 
@@ -97,6 +101,8 @@ export default function CouponCreatePage() {
                             />
                             {errors.code && <p className="text-xs text-red-600">{errors.code}</p>}
                         </div>
+
+                        <CouponScopeSelect value={data.scope} onChange={(scope) => setData('scope', scope)} error={errors.scope} />
 
                         <div className="space-y-2">
                             <Label htmlFor="description">Description (optionnel)</Label>
@@ -194,9 +200,7 @@ export default function CouponCreatePage() {
                             />
                             <span>
                                 Coupon par défaut{' '}
-                                <span className="text-muted-foreground">
-                                    (pré-rempli automatiquement dans le formulaire d'adhésion)
-                                </span>
+                                <span className="text-muted-foreground">({COUPON_SCOPE_DEFAULT_HINTS[data.scope]})</span>
                             </span>
                         </label>
                     </div>

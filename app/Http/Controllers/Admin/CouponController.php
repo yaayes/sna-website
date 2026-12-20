@@ -30,6 +30,7 @@ class CouponController extends Controller
             'coupons' => $query->paginate(20)->withQueryString()->through(fn (Coupon $coupon) => [
                 'id' => $coupon->id,
                 'code' => $coupon->code,
+                'scope' => $coupon->scope,
                 'description' => $coupon->description,
                 'discount_euros' => number_format($coupon->discount_cents / 100, 2, '.', ''),
                 'max_uses' => $coupon->max_uses,
@@ -55,11 +56,14 @@ class CouponController extends Controller
 
         DB::transaction(function () use ($validated, $isDefault): void {
             if ($isDefault) {
-                Coupon::where('is_default', true)->update(['is_default' => false]);
+                Coupon::where('is_default', true)
+                    ->where('scope', $validated['scope'])
+                    ->update(['is_default' => false]);
             }
 
             Coupon::create([
                 'code' => Str::upper($validated['code']),
+                'scope' => $validated['scope'],
                 'description' => $validated['description'] ?? null,
                 'discount_cents' => (int) round((float) $validated['discount_euros'] * 100),
                 'max_uses' => $validated['max_uses'] ?? null,
@@ -78,6 +82,7 @@ class CouponController extends Controller
             'coupon' => [
                 'id' => $coupon->id,
                 'code' => $coupon->code,
+                'scope' => $coupon->scope,
                 'description' => $coupon->description,
                 'discount_euros' => number_format($coupon->discount_cents / 100, 2, '.', ''),
                 'max_uses' => $coupon->max_uses,
@@ -97,12 +102,14 @@ class CouponController extends Controller
         DB::transaction(function () use ($validated, $coupon, $isDefault): void {
             if ($isDefault) {
                 Coupon::where('is_default', true)
+                    ->where('scope', $validated['scope'])
                     ->where('id', '!=', $coupon->id)
                     ->update(['is_default' => false]);
             }
 
             $coupon->update([
                 'code' => Str::upper($validated['code']),
+                'scope' => $validated['scope'],
                 'description' => $validated['description'] ?? null,
                 'discount_cents' => (int) round((float) $validated['discount_euros'] * 100),
                 'max_uses' => $validated['max_uses'] ?? null,

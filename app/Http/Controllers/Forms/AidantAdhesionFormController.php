@@ -27,7 +27,7 @@ class AidantAdhesionFormController extends Controller
 
     public function show(): Response
     {
-        $defaultCoupon = Coupon::validDefault();
+        $defaultCoupon = Coupon::validDefault(Coupon::SCOPE_ADHESION);
 
         return Inertia::render('forms/adhesion', [
             'seo' => ['robots' => 'noindex, nofollow'],
@@ -45,9 +45,9 @@ class AidantAdhesionFormController extends Controller
             return response()->json(['valid' => false, 'message' => 'Veuillez saisir un code coupon.']);
         }
 
-        $coupon = Coupon::where('code', $code)->first();
+        $coupon = Coupon::findValidForScope($code, Coupon::SCOPE_ADHESION);
 
-        if (! $coupon || ! $coupon->isValid()) {
+        if (! $coupon) {
             return response()->json(['valid' => false, 'message' => 'Ce code coupon est invalide ou expiré.']);
         }
 
@@ -141,19 +141,9 @@ class AidantAdhesionFormController extends Controller
         $primaryAide = $aides[0] ?? [];
 
         // Resolve coupon server-side
-        $couponCode = isset($validated['coupon_code']) ? strtoupper(trim($validated['coupon_code'])) : null;
-        $couponDiscountCents = 0;
-        $coupon = null;
-
-        if ($couponCode) {
-            $coupon = Coupon::where('code', $couponCode)->first();
-            if ($coupon && $coupon->isValid()) {
-                $couponDiscountCents = $coupon->discount_cents;
-            } else {
-                $coupon = null;
-                $couponCode = null;
-            }
-        }
+        $coupon = Coupon::findValidForScope($validated['coupon_code'] ?? null, Coupon::SCOPE_ADHESION);
+        $couponCode = $coupon?->code;
+        $couponDiscountCents = $coupon?->discount_cents ?? 0;
 
         $donAmountCents = $this->normalizeDonationAmountToCents($validated['don_amount'] ?? null);
 

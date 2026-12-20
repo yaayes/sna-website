@@ -1,0 +1,198 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AidantAdhesionForm;
+use App\Models\Coupon;
+use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class CouponScopeTest extends TestCase
+{
+    use RefreshDatabase;
+
+    // ─── Model ──────────────────────────────────────────────────────────────────
+
+    public function test_coupons_are_adhesion_coupons_unless_specified(): void
+    {
+        $coupon = Coupon::create(['code' => 'LEGACY', 'discount_cents' => 2000, 'is_active' => true]);
+
+        $this->assertSame(Coupon::SCOPE_ADHESION, $coupon->fresh()->scope);
+    }
+
+    public function test_coupon_is_only_found_for_its_own_scope(): void
+    {
+        Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10', 'discount_cents' => 1000]);
+
+        $this->assertSame('RENOUV10', Coupon::findValidForScope(' renouv10 ', Coupon::SCOPE_RENEWAL)?->code);
+        $this->assertNull(Coupon::findValidForScope('RENOUV10', Coupon::SCOPE_ADHESION));
+    }
+
+    public function test_expired_coupon_is_not_found_even_in_its_scope(): void
+    {
+        Coupon::factory()->forRenewal()->expired()->create(['code' => 'RENOUV10']);
+
+        $this->assertNull(Coupon::findValidForScope('RENOUV10', Coupon::SCOPE_RENEWAL));
+    }
+
+    public function test_each_scope_has_its_own_default_coupon(): void
+    {
+        Coupon::factory()->asDefault()->create(['code' => 'AIDANT2026']);
+        Coupon::factory()->forRenewal()->asDefault()->create(['code' => 'RENOUV10']);
+
+        $this->assertSame('AIDANT2026', Coupon::validDefault(Coupon::SCOPE_ADHESION)?->code);
+        $this->assertSame('RENOUV10', Coupon::validDefault(Coupon::SCOPE_RENEWAL)?->code);
+    }
+
+    public function test_database_refuses_two_default_coupons_for_the_same_scope(): void
+    {
+        Coupon::factory()->forRenewal()->asDefault()->create();
+
+        $this->expectException(UniqueConstraintViolationException::class);
+
+        Coupon::factory()->forRenewal()->asDefault()->create();
+    }
+
+    // ─── Adhesion form ──────────────────────────────────────────────────────────
+
+    public function test_adhesion_form_rejects_a_renewal_coupon(): void
+    {
+        Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10', 'discount_cents' => 1000]);
+
+        $this->getJson(route('forms.adhesion.validate-coupon', ['code' => 'RENOUV10']))
+            ->assertOk()
+            ->assertJson(['valid' => false]);
+    }
+
+    public function test_adhesion_submission_ignores_a_renewal_coupon(): void
+    {
+        config(['cawl.membership_fee_cents' => 0]);
+        $coupon = Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10', 'discount_cents' => 1000]);
+
+        $this->post(route('forms.adhesion.store'), $this->validAdhesionPayload(['coupon_code' => 'RENOUV10']));
+
+        $form = AidantAdhesionForm::sole();
+        $this->assertNull($form->coupon_code);
+        $this->assertNull($form->coupon_discount_cents);
+        $this->assertSame(0, $coupon->fresh()->uses_count);
+    }
+
+    public function test_adhesion_page_never_prefills_the_renewal_default_coupon(): void
+    {
+        Coupon::factory()->forRenewal()->asDefault()->create(['code' => 'RENOUV10']);
+
+        $this->get(route('forms.adhesion.page'))
+            ->assertInertia(fn ($page) => $page->where('defaultCouponCode', null));
+    }
+
+    // ─── Admin ──────────────────────────────────────────────────────────────────
+
+    public function test_admin_can_create_a_renewal_coupon(): void
+    {
+        $this->actingAs(User::factory()->admin()->create())
+            ->post(route('admin.coupons.store'), $this->couponPayload(['code' => 'renouv10', 'scope' => 'renewal']))
+            ->assertRedirect(route('admin.coupons.index'));
+
+        $coupon = Coupon::sole();
+        $this->assertSame('RENOUV10', $coupon->code);
+        $this->assertSame(Coupon::SCOPE_RENEWAL, $coupon->scope);
+        $this->assertSame(1000, $coupon->discount_cents);
+    }
+
+    public function test_admin_must_choose_a_valid_scope(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)
+            ->post(route('admin.coupons.store'), $this->couponPayload(['scope' => null]))
+            ->assertSessionHasErrors(['scope' => "L'usage du coupon est obligatoire."]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.coupons.store'), $this->couponPayload(['scope' => 'partenaire']))
+            ->assertSessionHasErrors('scope');
+
+        $this->assertSame(0, Coupon::count());
+    }
+
+    public function test_setting_a_renewal_default_keeps_the_adhesion_default(): void
+    {
+        $adhesionDefault = Coupon::factory()->asDefault()->create();
+
+        $this->actingAs(User::factory()->admin()->create())
+            ->post(route('admin.coupons.store'), $this->couponPayload(['scope' => 'renewal', 'is_default' => true]));
+
+        $this->assertTrue($adhesionDefault->fresh()->is_default);
+        $this->assertSame('RENOUV10', Coupon::validDefault(Coupon::SCOPE_RENEWAL)?->code);
+    }
+
+    public function test_setting_a_new_default_replaces_the_previous_default_of_the_same_scope(): void
+    {
+        $previousRenewalDefault = Coupon::factory()->forRenewal()->asDefault()->create();
+        $adhesionDefault = Coupon::factory()->asDefault()->create();
+        $coupon = Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10']);
+
+        $this->actingAs(User::factory()->admin()->create())
+            ->put(route('admin.coupons.update', $coupon), $this->couponPayload(['scope' => 'renewal', 'is_default' => true]))
+            ->assertRedirect(route('admin.coupons.index'));
+
+        $this->assertFalse($previousRenewalDefault->fresh()->is_default);
+        $this->assertTrue($adhesionDefault->fresh()->is_default);
+        $this->assertTrue($coupon->fresh()->is_default);
+    }
+
+    public function test_admin_list_and_edit_expose_the_scope(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $coupon = Coupon::factory()->forRenewal()->create();
+
+        $this->actingAs($admin)->get(route('admin.coupons.index'))
+            ->assertInertia(fn ($page) => $page->where('coupons.data.0.scope', 'renewal'));
+
+        $this->actingAs($admin)->get(route('admin.coupons.edit', $coupon))
+            ->assertInertia(fn ($page) => $page->where('coupon.scope', 'renewal'));
+    }
+
+    // ─── Helpers ────────────────────────────────────────────────────────────────
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function couponPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'code' => 'RENOUV10',
+            'scope' => 'adhesion',
+            'description' => 'Renouvellement 2027',
+            'discount_euros' => '10.00',
+            'max_uses' => null,
+            'expires_at' => null,
+            'is_active' => true,
+            'is_default' => false,
+        ], $overrides);
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function validAdhesionPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'declaration_honneur' => true,
+            'consents_rgpd' => true,
+            'aidants' => [[
+                'nom' => 'Dupont',
+                'prenom' => 'Marie',
+                'email' => 'marie@exemple.fr',
+                'departement' => '75',
+                'aidant_type' => 'parent_handicap',
+            ]],
+            'aides' => [[
+                'aide_tranche_age' => 'moins_18',
+            ]],
+        ], $overrides);
+    }
+}

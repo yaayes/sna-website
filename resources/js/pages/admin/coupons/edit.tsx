@@ -2,17 +2,21 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import CouponScopeSelect from '@/components/coupon-scope-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
+import { COUPON_SCOPE_DEFAULT_HINTS } from '@/lib/coupon-scope';
+import type { CouponScope } from '@/lib/coupon-scope';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
 
 interface Coupon {
     id: number;
     code: string;
+    scope: CouponScope;
     description: string | null;
     discount_euros: string;
     max_uses: number | null;
@@ -69,6 +73,7 @@ export default function CouponEditPage({ coupon }: Props) {
 
     const { data, setData, submit, processing, errors, transform } = useForm({
         code: coupon.code,
+        scope: coupon.scope,
         description: coupon.description ?? '',
         discount_euros: coupon.discount_euros,
         max_uses: coupon.max_uses !== null ? String(coupon.max_uses) : '',
@@ -117,6 +122,8 @@ export default function CouponEditPage({ coupon }: Props) {
                             />
                             {errors.code && <p className="text-xs text-red-600">{errors.code}</p>}
                         </div>
+
+                        <CouponScopeSelect value={data.scope} onChange={(scope) => setData('scope', scope)} error={errors.scope} />
 
                         <div className="space-y-2">
                             <Label htmlFor="description">Description (optionnel)</Label>
@@ -214,9 +221,7 @@ export default function CouponEditPage({ coupon }: Props) {
                             />
                             <span>
                                 Coupon par défaut{' '}
-                                <span className="text-muted-foreground">
-                                    (pré-rempli automatiquement dans le formulaire d'adhésion)
-                                </span>
+                                <span className="text-muted-foreground">({COUPON_SCOPE_DEFAULT_HINTS[data.scope]})</span>
                             </span>
                         </label>
                     </div>
