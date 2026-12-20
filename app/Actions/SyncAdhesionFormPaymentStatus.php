@@ -23,8 +23,12 @@ class SyncAdhesionFormPaymentStatus
 
         $status = $this->resolveStatus($form, $submission);
 
-        if ($status !== null && ! $dryRun && $form->status !== $status) {
-            $form->update(['status' => $status]);
+        if ($status !== null && ! $dryRun) {
+            if ($form->status !== $status) {
+                $form->update(['status' => $status]);
+            }
+
+            (new SyncAdhesionMembership)($form);
         }
 
         return $status;

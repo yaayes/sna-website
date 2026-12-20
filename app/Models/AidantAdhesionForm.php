@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Concerns\HasRef;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 
 class AidantAdhesionForm extends Model
@@ -79,6 +80,11 @@ class AidantAdhesionForm extends Model
             'draft_completed_at' => 'datetime',
             'status' => 'string',
         ];
+    }
+
+    public function member(): BelongsTo
+    {
+        return $this->belongsTo(Member::class);
     }
 
     public function submission(): MorphOne

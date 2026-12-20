@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Actions\SyncAdhesionMembership;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Forms\SaveAidantAdhesionDraftRequest;
 use App\Http\Requests\Forms\StoreAidantAdhesionFormRequest;
@@ -302,6 +303,9 @@ class AidantAdhesionFormController extends Controller
 
     private function redirectToPaymentOrSuccess(AidantAdhesionForm $form, FormSubmission $submission, int $totalCents): RedirectResponse|SymfonyResponse
     {
+        // Free adhesions, and adhesions whose fee is covered by a coupon, count straight away.
+        (new SyncAdhesionMembership)($form);
+
         if ($totalCents > 0) {
             $merchantReference = 'ADH-'.strtoupper(Str::random(10));
             $returnUrl = route('payment.return');
