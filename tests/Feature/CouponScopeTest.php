@@ -63,7 +63,19 @@ class CouponScopeTest extends TestCase
 
         $this->getJson(route('forms.adhesion.validate-coupon', ['code' => 'RENOUV10']))
             ->assertOk()
-            ->assertJson(['valid' => false]);
+            ->assertJson([
+                'valid' => false,
+                'message' => "Ce code coupon est réservé au renouvellement d'adhésion : utilisez le lien reçu par email.",
+            ]);
+    }
+
+    public function test_adhesion_form_gives_the_generic_message_for_an_expired_renewal_coupon(): void
+    {
+        Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10', 'expires_at' => now()->subDay()]);
+
+        $this->getJson(route('forms.adhesion.validate-coupon', ['code' => 'RENOUV10']))
+            ->assertOk()
+            ->assertJson(['valid' => false, 'message' => 'Ce code coupon est invalide ou expiré.']);
     }
 
     public function test_adhesion_submission_ignores_a_renewal_coupon(): void
@@ -71,7 +83,9 @@ class CouponScopeTest extends TestCase
         config(['cawl.membership_fee_cents' => 0]);
         $coupon = Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10', 'discount_cents' => 1000]);
 
-        $this->post(route('forms.adhesion.store'), $this->validAdhesionPayload(['coupon_code' => 'RENOUV10']));
+        $this->post(route('forms.adhesion.store'), $this->validAdhesionPayload(['coupon_code' => 'RENOUV10']))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
 
         $form = AidantAdhesionForm::sole();
         $this->assertNull($form->coupon_code);
