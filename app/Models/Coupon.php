@@ -43,7 +43,7 @@ class Coupon extends Model
     /**
      * Returns the default coupon of a scope only if it is currently valid, otherwise null.
      */
-    public static function validDefault(string $scope = self::SCOPE_ADHESION): ?self
+    public static function validDefault(string $scope): ?self
     {
         $coupon = self::where('is_default', true)->where('scope', $scope)->first();
 

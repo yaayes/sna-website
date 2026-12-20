@@ -140,14 +140,14 @@ class CouponTest extends TestCase
     {
         $coupon = Coupon::factory()->asDefault()->create(['code' => 'DEFCODE']);
 
-        $this->assertNotNull(Coupon::validDefault());
-        $this->assertEquals('DEFCODE', Coupon::validDefault()->code);
+        $this->assertNotNull(Coupon::validDefault(Coupon::SCOPE_ADHESION));
+        $this->assertEquals('DEFCODE', Coupon::validDefault(Coupon::SCOPE_ADHESION)->code);
     }
 
     public function test_invalid_default_returns_null(): void
     {
         Coupon::factory()->asDefault()->inactive()->create(['code' => 'INACODE']);
 
-        $this->assertNull(Coupon::validDefault());
+        $this->assertNull(Coupon::validDefault(Coupon::SCOPE_ADHESION));
     }
 }

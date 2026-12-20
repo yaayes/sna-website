@@ -2,13 +2,12 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import CouponScopeSelect from '@/components/coupon-scope-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
-import { COUPON_SCOPE_DEFAULT_HINTS } from '@/lib/coupon-scope';
+import { COUPON_SCOPE_DEFAULT_HINTS, COUPON_SCOPE_DESCRIPTIONS, COUPON_SCOPE_LABELS } from '@/lib/coupon-scope';
 import type { CouponScope } from '@/lib/coupon-scope';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
@@ -73,7 +72,6 @@ export default function CouponEditPage({ coupon }: Props) {
 
     const { data, setData, submit, processing, errors, transform } = useForm({
         code: coupon.code,
-        scope: coupon.scope,
         description: coupon.description ?? '',
         discount_euros: coupon.discount_euros,
         max_uses: coupon.max_uses !== null ? String(coupon.max_uses) : '',
@@ -123,7 +121,13 @@ export default function CouponEditPage({ coupon }: Props) {
                             {errors.code && <p className="text-xs text-red-600">{errors.code}</p>}
                         </div>
 
-                        <CouponScopeSelect value={data.scope} onChange={(scope) => setData('scope', scope)} error={errors.scope} />
+                        <div className="space-y-2">
+                            <Label htmlFor="scope">Usage</Label>
+                            <Input id="scope" value={COUPON_SCOPE_LABELS[coupon.scope]} disabled />
+                            <p className="text-xs text-muted-foreground">
+                                {COUPON_SCOPE_DESCRIPTIONS[coupon.scope]} L'usage ne peut plus être modifié après la création du coupon.
+                            </p>
+                        </div>
 
                         <div className="space-y-2">
                             <Label htmlFor="description">Description (optionnel)</Label>
@@ -221,7 +225,7 @@ export default function CouponEditPage({ coupon }: Props) {
                             />
                             <span>
                                 Coupon par défaut{' '}
-                                <span className="text-muted-foreground">({COUPON_SCOPE_DEFAULT_HINTS[data.scope]})</span>
+                                <span className="text-muted-foreground">({COUPON_SCOPE_DEFAULT_HINTS[coupon.scope]})</span>
                             </span>
                         </label>
                     </div>

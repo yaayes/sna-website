@@ -13,7 +13,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('coupons', function (Blueprint $table) {
-            $table->string('scope', 20)->default('adhesion')->index()->after('code');
+            $table->string('scope', 20)->default('adhesion')->after('code');
         });
 
         // One default coupon per scope (adhesion, renewal) instead of one overall.
@@ -33,7 +33,6 @@ return new class extends Migration
         DB::statement('CREATE UNIQUE INDEX coupons_single_default ON coupons (is_default) WHERE (is_default = true)');
 
         Schema::table('coupons', function (Blueprint $table) {
-            $table->dropIndex(['scope']);
             $table->dropColumn('scope');
         });
     }

@@ -102,14 +102,13 @@ class CouponController extends Controller
         DB::transaction(function () use ($validated, $coupon, $isDefault): void {
             if ($isDefault) {
                 Coupon::where('is_default', true)
-                    ->where('scope', $validated['scope'])
+                    ->where('scope', $coupon->scope)
                     ->where('id', '!=', $coupon->id)
                     ->update(['is_default' => false]);
             }
 
             $coupon->update([
                 'code' => Str::upper($validated['code']),
-                'scope' => $validated['scope'],
                 'description' => $validated['description'] ?? null,
                 'discount_cents' => (int) round((float) $validated['discount_euros'] * 100),
                 'max_uses' => $validated['max_uses'] ?? null,

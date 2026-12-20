@@ -134,12 +134,34 @@ class CouponScopeTest extends TestCase
         $coupon = Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10']);
 
         $this->actingAs(User::factory()->admin()->create())
-            ->put(route('admin.coupons.update', $coupon), $this->couponPayload(['scope' => 'renewal', 'is_default' => true]))
+            ->put(route('admin.coupons.update', $coupon), $this->couponPayload(['is_default' => true]))
             ->assertRedirect(route('admin.coupons.index'));
 
         $this->assertFalse($previousRenewalDefault->fresh()->is_default);
         $this->assertTrue($adhesionDefault->fresh()->is_default);
         $this->assertTrue($coupon->fresh()->is_default);
+    }
+
+    public function test_scope_cannot_be_changed_after_creation(): void
+    {
+        $adhesionDefault = Coupon::factory()->asDefault()->create();
+        $renewalDefault = Coupon::factory()->forRenewal()->asDefault()->create(['code' => 'RENOUV10']);
+
+        $this->actingAs(User::factory()->admin()->create())
+            ->put(route('admin.coupons.update', $renewalDefault), $this->couponPayload([
+                'scope' => Coupon::SCOPE_ADHESION,
+                'is_default' => true,
+                'discount_euros' => '12.00',
+            ]))
+            ->assertRedirect(route('admin.coupons.index'))
+            ->assertSessionHasNoErrors();
+
+        $renewalDefault->refresh();
+
+        $this->assertSame(Coupon::SCOPE_RENEWAL, $renewalDefault->scope);
+        $this->assertSame(1200, $renewalDefault->discount_cents);
+        $this->assertTrue($renewalDefault->is_default);
+        $this->assertTrue($adhesionDefault->fresh()->is_default);
     }
 
     public function test_admin_list_and_edit_expose_the_scope(): void
