@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Models\Payment;
 use App\Services\CawlPaymentService;
@@ -104,6 +105,8 @@ class CaptureAuthorisedPayments extends Command
         int &$failed,
         int &$expired,
     ): void {
+        $wasAwaitingCapture = $payment->status === 'pending';
+
         try {
             // Always verify the real status on CAWL before attempting capture —
             // authorisations from weeks ago may have already expired.
@@ -134,14 +137,14 @@ class CaptureAuthorisedPayments extends Command
                     ));
                 }
 
-                $this->syncAdhesionFormStatus($payment);
+                $this->settleSubmission($payment, $wasAwaitingCapture);
 
                 return;
             }
 
             $this->cawlPaymentService->capturePayment($payment->cawl_payment_id, $payment->amount_cents);
             $payment->update(['status' => 'captured', 'status_code' => $result['status_code']]);
-            $this->syncAdhesionFormStatus($payment);
+            $this->settleSubmission($payment, $wasAwaitingCapture);
             $captured++;
         } catch (Throwable $e) {
             $failed++;
@@ -157,14 +160,19 @@ class CaptureAuthorisedPayments extends Command
 
     /**
      * Keep the adhesion form status in step with the payment (completed once paid, back to
-     * pending payment when an authorisation expires).
+     * pending payment when an authorisation expires). A payment whose first capture failed was
+     * never confirmed, so its emails are sent now.
      */
-    private function syncAdhesionFormStatus(Payment $payment): void
+    private function settleSubmission(Payment $payment, bool $wasAwaitingCapture): void
     {
         $submission = $payment->formSubmission()->with('formable')->first();
 
         if ($submission) {
             (new SyncAdhesionFormPaymentStatus)($submission);
+
+            if ($wasAwaitingCapture && $payment->isSuccessful()) {
+                (new NotifyOnFormSubmissionCreated)($submission);
+            }
         }
     }
 

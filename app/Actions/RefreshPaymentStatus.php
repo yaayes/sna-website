@@ -7,6 +7,9 @@ use App\Services\CawlPaymentService;
 
 class RefreshPaymentStatus
 {
+    /** CAWL answers about a hosted checkout for three hours, and about its payment at any time. */
+    private const CHECKOUT_LIFETIME_HOURS = 3;
+
     public function __construct(private readonly CawlPaymentService $cawlPaymentService) {}
 
     /**
@@ -18,10 +21,30 @@ class RefreshPaymentStatus
             return;
         }
 
+        if ($payment->created_at->lte(now()->subHours(self::CHECKOUT_LIFETIME_HOURS))) {
+            $this->refreshFromPayment($payment);
+
+            return;
+        }
+
         $result = $this->cawlPaymentService->getHostedCheckoutStatus($payment->hosted_checkout_id);
 
         $payment->raw_response = $result['raw'];
         $this->record($payment, $result['status'] ?? '', $result['cawl_payment_id'], $result['status_code']);
+    }
+
+    /**
+     * Without a payment id, the customer left the checkout before paying: there is nothing to ask.
+     */
+    private function refreshFromPayment(Payment $payment): void
+    {
+        if ($payment->cawl_payment_id === null) {
+            return;
+        }
+
+        $result = $this->cawlPaymentService->getPaymentStatus($payment->cawl_payment_id);
+
+        $this->record($payment, $result['status'], $payment->cawl_payment_id, $result['status_code']);
     }
 
     /**
@@ -37,6 +60,12 @@ class RefreshPaymentStatus
             $this->cawlPaymentService->capturePayment($cawlPaymentId, $payment->amount_cents);
         }
 
-        $payment->update(['status' => Payment::statusFromCawl($cawlStatus)]);
+        // The webhook may have saved "captured" while the capture was running: never go back from it.
+        Payment::query()
+            ->whereKey($payment->id)
+            ->where('status', '!=', 'captured')
+            ->update(['status' => Payment::statusFromCawl($cawlStatus)]);
+
+        $payment->refresh();
     }
 }

@@ -24,14 +24,14 @@ trait HandlesAdhesionSubmissions
     {
         $aidants = $validated['aidants'] ?? [];
         $primaryAidant = $aidants[0] ?? [];
-        $aides = $validated['aides'] ?? [];
+        $aides = array_map($this->withoutHiddenAnswers(...), $validated['aides'] ?? []);
         $primaryAide = $aides[0] ?? [];
 
         // The page only edits these on the person cared for. The form's own value may be an older
         // pre-filled answer, so it must not win, even over an answer that was cleared.
         $careAnswer = fn (string $key): mixed => array_key_exists($key, $primaryAide)
             ? $primaryAide[$key]
-            : ($validated[$key] ?? null);
+            : ($validated[$key] ?? $primaryAidant[$key] ?? null);
 
         $attributes = array_merge($validated, [
             'aidants' => $aidants,
@@ -45,9 +45,9 @@ trait HandlesAdhesionSubmissions
             'departement' => $validated['departement'] ?? ($primaryAidant['departement'] ?? null),
             'commune' => $validated['commune'] ?? ($primaryAidant['commune'] ?? null),
             'aidant_type' => $validated['aidant_type'] ?? ($primaryAide['aidant_type'] ?? ($primaryAidant['aidant_type'] ?? null)),
-            'aidant_type_autre_precisions' => $validated['aidant_type_autre_precisions'] ?? ($primaryAide['aidant_type_autre_precisions'] ?? ($primaryAidant['aidant_type_autre_precisions'] ?? null)),
-            'situation_familiale' => $validated['situation_familiale'] ?? ($primaryAide['situation_familiale'] ?? ($primaryAidant['situation_familiale'] ?? null)),
-            'situation_familiale_autre_precisions' => $validated['situation_familiale_autre_precisions'] ?? ($primaryAide['situation_familiale_autre_precisions'] ?? ($primaryAidant['situation_familiale_autre_precisions'] ?? null)),
+            'aidant_type_autre_precisions' => $careAnswer('aidant_type_autre_precisions'),
+            'situation_familiale' => $careAnswer('situation_familiale'),
+            'situation_familiale_autre_precisions' => $careAnswer('situation_familiale_autre_precisions'),
             'aide_tranche_age' => $validated['aide_tranche_age'] ?? ($primaryAide['aide_tranche_age'] ?? null),
             'aide_age' => $validated['aide_age'] ?? ($primaryAide['aide_age'] ?? null),
             'type_situation' => $validated['type_situation'] ?? ($primaryAide['type_situation'] ?? []),
@@ -62,9 +62,45 @@ trait HandlesAdhesionSubmissions
             'lieu_habitation_autre_precisions' => $careAnswer('lieu_habitation_autre_precisions'),
         ]);
 
+        foreach (['type_situation', 'impacts'] as $question) {
+            if (! in_array('Autre', $attributes[$question] ?? [], true)) {
+                $attributes["{$question}_autre_precisions"] = null;
+            }
+        }
+
         unset($attributes['don_amount'], $attributes['pending_form_id']);
 
         return $attributes;
+    }
+
+    /**
+     * Clear the follow-up answers about a person cared for that the page no longer shows, such as
+     * the schooling of someone who is now an adult. They were pre-filled, so they are still sent.
+     *
+     * @param  array<string, mixed>  $aide
+     * @return array<string, mixed>
+     */
+    private function withoutHiddenAnswers(array $aide): array
+    {
+        $followUps = [
+            ['aide_profile', 'enfant', 'scolarisation'],
+            ['aide_profile', 'adulte', 'situation_adulte'],
+            ['aidant_type', 'parent_handicap', 'situation_familiale'],
+            ['scolarisation', 'autre', 'scolarisation_autre_precisions'],
+            ['situation_adulte', 'autre', 'situation_adulte_autre_precisions'],
+            ['lieu_habitation', 'autre', 'lieu_habitation_autre_precisions'],
+            ['aidant_type', 'autre', 'aidant_type_autre_precisions'],
+            ['situation_familiale', 'autre', 'situation_familiale_autre_precisions'],
+        ];
+
+        foreach ($followUps as [$question, $answerShowingIt, $followUp]) {
+            // A question that was not sent at all says nothing about its follow-up.
+            if (array_key_exists($question, $aide) && $aide[$question] !== $answerShowingIt) {
+                $aide[$followUp] = null;
+            }
+        }
+
+        return $aide;
     }
 
     private function normalizeDonationAmountToCents(mixed $donAmount): ?int

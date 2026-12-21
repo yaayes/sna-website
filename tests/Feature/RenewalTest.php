@@ -282,6 +282,84 @@ class RenewalTest extends TestCase
         Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
     }
 
+    public function test_failed_capture_does_not_lock_the_member_out_once_the_checkout_expired(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->twice()->andReturnUsing(fn (): array => [
+                'hosted_checkout_id' => fake()->uuid(), 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->once()->andReturn([
+                'status' => 'PENDING_CAPTURE', 'status_code' => 5, 'cawl_payment_id' => '9000030_1', 'raw' => [],
+            ]);
+            $mock->shouldReceive('capturePayment')->once()->andThrow(new \RuntimeException('Capture failed'));
+            $mock->shouldReceive('getPaymentStatus')->once()->with('9000030_1')->andReturn(['status' => 'CANCELLED', 'status_code' => 6]);
+        });
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->get('/payment/return?hostedCheckoutId='.Payment::sole()->hosted_checkout_id);
+        $this->travelTo('2027-05-28 10:00');
+
+        $this->get($url)->assertInertia(fn ($page) => $page->where('renewal.lastPayment', 'failed'));
+        $this->post($url, $this->payload())->assertRedirect('https://payment.example/checkout');
+    }
+
+    public function test_expired_checkout_without_a_payment_is_not_checked(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldNotReceive('getHostedCheckoutStatus');
+            $mock->shouldNotReceive('getPaymentStatus');
+        });
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->travel(4)->hours();
+
+        $this->get($url)->assertInertia(fn ($page) => $page->where('renewal.lastPayment', 'unconfirmed'));
+    }
+
+    public function test_capture_confirmed_by_the_webhook_meanwhile_is_kept(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn([
+                'status' => 'PENDING_CAPTURE', 'status_code' => 5, 'cawl_payment_id' => '9000030_1', 'raw' => [],
+            ]);
+            $mock->shouldReceive('capturePayment')->once()->andReturnUsing(function (): void {
+                Payment::query()->update(['status' => 'captured']);
+            });
+        });
+
+        $this->post($this->member->renewalUrl(2027), $this->payload());
+        $this->returnFromPayment()->assertInertia(fn ($page) => $page->component('payment/success'));
+
+        $this->assertSame('captured', Payment::sole()->status);
+    }
+
+    public function test_capture_command_confirms_a_renewal_whose_first_capture_failed(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getPaymentStatus')->once()->andReturn(['status' => 'PENDING_CAPTURE', 'status_code' => 5]);
+            $mock->shouldReceive('capturePayment')->once();
+        });
+
+        $this->post($this->member->renewalUrl(2027), $this->payload());
+        Payment::sole()->update(['cawl_payment_id' => '9000030_1', 'status_code' => 5]);
+
+        $this->artisan('payments:capture-authorised')->assertSuccessful();
+
+        $this->assertTrue($this->member->hasMembershipFor(2027));
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+    }
+
     public function test_return_url_does_not_give_the_personal_link_to_another_browser(): void
     {
         $this->mockCawl(2000, 'CANCELLED');
@@ -425,6 +503,38 @@ class RenewalTest extends TestCase
         $renewal = $this->renewals()->sole();
         $this->assertSame('college', $renewal->scolarisation);
         $this->assertNull($renewal->lieu_habitation);
+    }
+
+    public function test_answers_to_questions_no_longer_shown_are_cleared(): void
+    {
+        $this->mockCawl(2000, 'CAPTURED');
+
+        $this->post($this->member->renewalUrl(2027), $this->payload([
+            'scolarisation' => 'ulis',
+            'type_situation' => ['Polyhandicap'],
+            'type_situation_autre_precisions' => 'Ancienne précision',
+            'aides' => [[
+                'aide_genre' => 'homme',
+                'aide_profile' => 'adulte',
+                'scolarisation' => 'ulis',
+                'situation_adulte' => 'emploi',
+                'lieu_habitation' => 'domicile',
+                'lieu_habitation_autre_precisions' => 'Chez sa tante',
+                'aidant_type' => 'conjoint',
+                'situation_familiale' => 'autre',
+                'situation_familiale_autre_precisions' => 'Ancienne situation',
+            ]],
+        ]));
+
+        $renewal = $this->renewals()->sole();
+
+        $this->assertSame(['emploi', 'domicile'], [$renewal->situation_adulte, $renewal->lieu_habitation]);
+        $this->assertNull($renewal->type_situation_autre_precisions);
+
+        foreach (['scolarisation', 'lieu_habitation_autre_precisions', 'situation_familiale', 'situation_familiale_autre_precisions'] as $hidden) {
+            $this->assertNull($renewal->{$hidden}, $hidden);
+            $this->assertNull($renewal->aides[0][$hidden], $hidden);
+        }
     }
 
     public function test_validation_errors_go_back_to_the_personal_link(): void
