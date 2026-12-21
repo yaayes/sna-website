@@ -23,6 +23,7 @@ class ExportAidantAdhesionRequest extends ExportFieldGroupsRequest
     {
         return [
             'payment_status' => ['nullable', Rule::in(['captured', 'pending', 'authorized', 'rejected', 'cancelled', 'none'])],
+            'year' => ['nullable', 'integer', 'between:2000,2100'],
         ];
     }
 }

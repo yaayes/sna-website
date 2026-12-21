@@ -27,6 +27,8 @@ type AdminTableWrapperProps = {
         url: string;
         method: string;
     };
+    /** Extra query parameters kept when searching (e.g. other active filters). */
+    query?: Record<string, string>;
     pagination: PaginatedMeta & {
         prev_page_url: string | null;
         next_page_url: string | null;
@@ -41,6 +43,7 @@ export default function AdminTableWrapper({
     search,
     searchPlaceholder = 'Rechercher par email, ref…',
     searchUrl,
+    query,
     pagination,
     actions,
     children,
@@ -53,11 +56,11 @@ export default function AdminTableWrapper({
             const val = inputRef.current?.value ?? '';
             router.get(
                 searchUrl().url,
-                { search: val },
+                { ...query, search: val },
                 { preserveState: true, replace: true },
             );
         },
-        [searchUrl],
+        [searchUrl, query],
     );
 
     return (

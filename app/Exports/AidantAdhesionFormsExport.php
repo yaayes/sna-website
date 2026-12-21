@@ -24,6 +24,7 @@ class AidantAdhesionFormsExport extends FieldGroupExport
                         ->orWhere('phone', 'ilike', "%{$search}%");
                 });
             })
+            ->when($this->filters['year'] ?? null, fn (Builder $query, int $year) => $query->anchoringMembershipOf($year))
             ->when($this->filters['date_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '>=', $date))
             ->when($this->filters['date_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '<=', $date))
             ->when($this->filters['payment_status'] ?? null, function (Builder $query, string $status): void {

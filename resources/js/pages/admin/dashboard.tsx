@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { ClipboardList, FileText, FolderTree, Handshake, Mail, Megaphone, Newspaper, Tag, Users } from 'lucide-react';
+import { BadgeCheck, ClipboardList, FileText, FolderTree, Handshake, Mail, Megaphone, Newspaper, Tag, Users } from 'lucide-react';
 import AppLayout from '@/layouts/app-layout';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
@@ -19,6 +19,19 @@ type Stats = {
     action_categories: number;
     press_articles: number;
 };
+
+type MembershipYear = {
+    year: number;
+    members: number;
+    with_coupon: number;
+    collected_cents: number;
+};
+
+const formatEuros = (cents: number): string =>
+    (cents / 100).toLocaleString('fr-FR', {
+        style: 'currency',
+        currency: 'EUR',
+    });
 
 const statCards = [
     {
@@ -95,7 +108,13 @@ const statCards = [
     },
 ];
 
-export default function AdminDashboard({ stats }: { stats: Stats }) {
+export default function AdminDashboard({
+    stats,
+    membershipYears,
+}: {
+    stats: Stats;
+    membershipYears: MembershipYear[];
+}) {
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title="Admin — Tableau de bord" />
@@ -108,6 +127,45 @@ export default function AdminDashboard({ stats }: { stats: Stats }) {
                         Vue d'ensemble des soumissions de formulaires.
                     </p>
                 </div>
+
+                <section className="space-y-3">
+                    <h2 className="text-lg font-semibold tracking-tight">
+                        Membres par année
+                    </h2>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        {membershipYears.map(
+                            ({ year, members, with_coupon, collected_cents }) => (
+                                <Link
+                                    key={year}
+                                    href={admin.adhesion.index({
+                                        query: { year: String(year) },
+                                    })}
+                                    className="rounded-xl border p-6 transition-shadow hover:shadow-md"
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <p className="text-sm font-medium text-muted-foreground">
+                                            Adhésions {year}
+                                        </p>
+                                        <span className="rounded-lg bg-purple-50 p-2 dark:bg-purple-950/30">
+                                            <BadgeCheck className="h-5 w-5 text-purple-500" />
+                                        </span>
+                                    </div>
+                                    <p className="mt-4 text-4xl font-bold">
+                                        {members}
+                                    </p>
+                                    <p className="mt-1 text-xs text-muted-foreground">
+                                        membre{members !== 1 ? 's' : ''}, dont{' '}
+                                        {with_coupon} avec coupon
+                                    </p>
+                                    <p className="mt-1 text-xs text-muted-foreground">
+                                        {formatEuros(collected_cents)} encaissés
+                                        (cotisations + dons)
+                                    </p>
+                                </Link>
+                            ),
+                        )}
+                    </div>
+                </section>
 
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     {statCards.map(
@@ -135,7 +193,9 @@ export default function AdminDashboard({ stats }: { stats: Stats }) {
                                           ? 'articles enregistres'
                                           : key === 'coupons'
                                             ? 'coupons disponibles'
-                                            : 'entrees enregistrees'}
+                                            : key === 'adhesion'
+                                              ? 'formulaires complétés'
+                                              : 'entrees enregistrees'}
                                 </p>
                             </Link>
                         ),

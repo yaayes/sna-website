@@ -8,6 +8,7 @@ use App\Exports\AidantAdhesionFormsExport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ExportAidantAdhesionRequest;
 use App\Models\AidantAdhesionForm;
+use App\Models\Membership;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -19,11 +20,14 @@ class AidantAdhesionFormController extends Controller
 
     public function index(Request $request): Response
     {
+        $year = $request->integer('year') ?: null;
+
         $query = AidantAdhesionForm::query()
             ->where('status', AidantAdhesionForm::STATUS_COMPLETED)
             ->with(['submission.payments' => function ($q) {
                 $q->latest();
             }])
+            ->when($year, fn ($query, int $year) => $query->anchoringMembershipOf($year))
             ->latest();
 
         if ($search = $request->string('search')->trim()->value()) {
@@ -51,7 +55,11 @@ class AidantAdhesionFormController extends Controller
                 'payment_status' => $form->submission?->payments->first(fn ($p) => $p->isSuccessful())?->status,
                 'payment_amount_cents' => $form->submission?->payments->first(fn ($p) => $p->isSuccessful())?->amount_cents,
             ]),
-            'filters' => ['search' => $request->string('search')->trim()->value()],
+            'filters' => [
+                'search' => $request->string('search')->trim()->value(),
+                'year' => $year,
+            ],
+            'years' => Membership::years(),
             'fieldGroups' => AidantAdhesionExportGroups::metadata(),
         ]);
     }

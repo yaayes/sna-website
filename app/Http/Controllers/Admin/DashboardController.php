@@ -8,6 +8,7 @@ use App\Models\ActionCategory;
 use App\Models\AidantAdhesionForm;
 use App\Models\ContactForm;
 use App\Models\Coupon;
+use App\Models\Membership;
 use App\Models\MoiAussiForm;
 use App\Models\PartenaireForm;
 use App\Models\PressArticle;
@@ -35,6 +36,7 @@ class DashboardController extends Controller
                 'action_categories' => ActionCategory::count(),
                 'press_articles' => PressArticle::count(),
             ],
+            'membershipYears' => Membership::statsByYear(),
         ]);
     }
 }
