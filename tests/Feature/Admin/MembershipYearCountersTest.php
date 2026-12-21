@@ -6,6 +6,7 @@ use App\Actions\SyncAdhesionMembership;
 use App\Models\AidantAdhesionForm;
 use App\Models\FormSubmission;
 use App\Models\Payment;
+use App\Models\SoutienForm;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -47,6 +48,33 @@ class MembershipYearCountersTest extends TestCase
                     ['year' => 2026, 'members' => 2, 'with_coupon' => 1, 'collected_cents' => 2500],
                 ])
                 ->where('stats.adhesion', 4));
+    }
+
+    public function test_dashboard_collected_amount_includes_payments_on_a_members_other_forms(): void
+    {
+        $this->seedMembers();
+        $this->addCapturedPayment($this->completedForm(['prenom' => 'Bob', 'nom' => 'Durand', 'email' => 'bob@example.com'], '2026-07-01'), 2000);
+
+        $this->assertCollectedIn2026(4500);
+    }
+
+    public function test_dashboard_collected_amount_ignores_authorised_and_other_form_payments(): void
+    {
+        $this->seedMembers();
+        Payment::factory()->create([
+            'form_submission_id' => $this->aliceFirst2026->submission->id,
+            'status' => 'authorized',
+            'amount_cents' => 1500,
+        ]);
+        Payment::factory()->captured()->create([
+            'form_submission_id' => FormSubmission::factory()->create([
+                'formable_type' => SoutienForm::class,
+                'formable_id' => $this->bob2026->id,
+            ])->id,
+            'amount_cents' => 9900,
+        ]);
+
+        $this->assertCollectedIn2026(2500);
     }
 
     public function test_dashboard_always_shows_the_current_year(): void
@@ -123,6 +151,20 @@ class MembershipYearCountersTest extends TestCase
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────────
+
+    private function assertCollectedIn2026(int $expectedCents): void
+    {
+        foreach (AidantAdhesionForm::query()->get() as $form) {
+            (new SyncAdhesionMembership)($form);
+        }
+
+        $this->actingAs(User::factory()->admin()->create())
+            ->get(route('admin.dashboard'))
+            ->assertInertia(fn ($page) => $page
+                ->where('membershipYears.1.year', 2026)
+                ->where('membershipYears.1.members', 2)
+                ->where('membershipYears.1.collected_cents', $expectedCents));
+    }
 
     /**
      * 2026: Alice twice with the free coupon (one member), Bob paid 20 € + 5 € donation,

@@ -6,6 +6,7 @@ use Database\Factories\MembershipFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Collection;
 
 /**
  * A member's valid adhesion for one calendar year.
@@ -57,11 +58,10 @@ class Membership extends Model
      */
     public static function statsByYear(): array
     {
-        $totals = self::query()
-            ->selectRaw('year, count(*) as members, coalesce(sum(amount_paid_cents), 0) as collected_cents')
+        $members = self::query()
+            ->selectRaw('year, count(*) as members')
             ->groupBy('year')
-            ->get()
-            ->keyBy('year');
+            ->pluck('members', 'year');
 
         $withCoupon = self::query()
             ->whereHas('adhesionForm', fn ($form) => $form->whereNotNull('coupon_code'))
@@ -69,14 +69,35 @@ class Membership extends Model
             ->groupBy('year')
             ->pluck('members', 'year');
 
+        $collected = self::collectedCentsByYear();
+
         return collect(self::years())
             ->map(fn (int $year): array => [
                 'year' => $year,
-                'members' => (int) ($totals[$year]->members ?? 0),
+                'members' => (int) ($members[$year] ?? 0),
                 'with_coupon' => (int) ($withCoupon[$year] ?? 0),
-                'collected_cents' => (int) ($totals[$year]->collected_cents ?? 0),
+                'collected_cents' => (int) ($collected[$year] ?? 0),
             ])
             ->all();
+    }
+
+    /**
+     * Money actually captured on completed adhesion forms, by the calendar year of the form.
+     * Unlike amount_paid_cents, it includes a member's other forms and leaves out authorisations.
+     *
+     * @return Collection<int, int|string>
+     */
+    private static function collectedCentsByYear(): Collection
+    {
+        return Payment::query()
+            ->join('form_submissions', 'form_submissions.id', '=', 'payments.form_submission_id')
+            ->join('aidant_adhesion_forms', 'aidant_adhesion_forms.id', '=', 'form_submissions.formable_id')
+            ->where('form_submissions.formable_type', AidantAdhesionForm::class)
+            ->where('aidant_adhesion_forms.status', AidantAdhesionForm::STATUS_COMPLETED)
+            ->where('payments.status', 'captured')
+            ->selectRaw('extract(year from aidant_adhesion_forms.created_at)::int as year, sum(payments.amount_cents) as collected_cents')
+            ->groupBy('year')
+            ->pluck('collected_cents', 'year');
     }
 
     public function member(): BelongsTo
