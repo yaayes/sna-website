@@ -7,7 +7,6 @@ use App\Models\AidantAdhesionForm;
 use App\Models\User;
 use App\Services\CawlPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Http;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
@@ -65,7 +64,6 @@ class AidantAdhesionStatusAndDraftPruneTest extends TestCase
 
     public function test_final_submission_marks_record_as_completed_when_nothing_is_due(): void
     {
-        Http::fake();
         config(['cawl.membership_fee_cents' => 0]);
 
         $draftResponse = $this->postJson(route('forms.adhesion.draft.save'), [

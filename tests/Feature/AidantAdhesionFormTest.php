@@ -11,6 +11,13 @@ class AidantAdhesionFormTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->fakeCawlHostedCheckout();
+    }
+
     private function validPayload(array $overrides = []): array
     {
         $base = [
