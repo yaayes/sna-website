@@ -31,6 +31,7 @@ const breadcrumbs: BreadcrumbItem[] = [
 type AdhesionEntry = {
     id: number;
     ref: string;
+    renewal_year: number | null;
     nom: string;
     prenom: string;
     email: string;
@@ -182,6 +183,14 @@ export default function AdhesionIndex({
                                 </TableCell>
                                 <TableCell>
                                     {entry.prenom} {entry.nom}
+                                    {entry.renewal_year && (
+                                        <Badge
+                                            variant="secondary"
+                                            className="ml-2"
+                                        >
+                                            Renouvellement {entry.renewal_year}
+                                        </Badge>
+                                    )}
                                 </TableCell>
                                 <TableCell>{entry.email}</TableCell>
                                 <TableCell>{entry.phone ?? '—'}</TableCell>

@@ -80,6 +80,8 @@ class AidantAdhesionExportGroups extends ExportFieldGroups
                 'label' => 'Référence',
                 'columns' => [
                     'Référence' => fn (AidantAdhesionForm $form): ?string => $form->ref,
+                    'Type' => fn (AidantAdhesionForm $form): string => $form->kind === AidantAdhesionForm::KIND_RENEWAL ? 'Renouvellement' : 'Adhésion',
+                    "Année d'adhésion" => fn (AidantAdhesionForm $form): string => (string) $form->membershipYear(),
                 ],
             ],
             'identite' => [

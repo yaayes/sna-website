@@ -43,6 +43,8 @@ type AideData = {
 
 type AdhesionEntry = {
     id: number;
+    kind: 'adhesion' | 'renewal';
+    membership_year: number | null;
     ref: string;
     genre: string | null;
     nom: string;
@@ -191,6 +193,7 @@ export default function AdhesionShow({ entry, payment }: { entry: AdhesionEntry;
                         </h1>
                         <p className="font-mono text-sm text-muted-foreground">
                             Réf. {entry.ref}
+                            {entry.kind === 'renewal' && ` · Renouvellement ${entry.membership_year}`}
                         </p>
                     </div>
                 </div>

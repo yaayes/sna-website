@@ -74,6 +74,12 @@ class PaymentController extends Controller
         $form = $submission?->formable;
         $formType = $submission?->type;
 
+        if ($form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL) {
+            session()->flash('renewal_payment_failed', true);
+
+            return redirect()->to($form->member->renewalUrl($form->membershipYear()));
+        }
+
         if ($form && $formType) {
             $prefillData = $this->buildPrefillData($formType, $form);
 
@@ -197,35 +203,7 @@ class PaymentController extends Controller
 
     private function buildAdhesionPrefillData(AidantAdhesionForm $form): array
     {
-        return [
-            'aidants' => $form->aidants ?? [],
-            'aides' => $form->aides ?? [],
-            'aide_tranche_age' => $form->aide_tranche_age ?? '',
-            'aide_age' => $form->aide_age ?? '',
-            'type_situation' => $form->type_situation ?? [],
-            'type_situation_autre_precisions' => $form->type_situation_autre_precisions ?? '',
-            'reconnaissance_administrative' => $form->reconnaissance_administrative ?? '',
-            'aide_genre' => $form->aide_genre ?? '',
-            'scolarisation' => $form->scolarisation ?? '',
-            'scolarisation_autre_precisions' => $form->scolarisation_autre_precisions ?? '',
-            'situation_adulte' => $form->situation_adulte ?? '',
-            'situation_adulte_autre_precisions' => $form->situation_adulte_autre_precisions ?? '',
-            'lieu_habitation' => $form->lieu_habitation ?? '',
-            'lieu_habitation_autre_precisions' => $form->lieu_habitation_autre_precisions ?? '',
-            'impacts' => $form->impacts ?? [],
-            'impacts_autre_precisions' => $form->impacts_autre_precisions ?? '',
-            'situation_professionnelle' => $form->situation_professionnelle ?? '',
-            'expression_libre' => $form->expression_libre ?? '',
-            'soutient_sna' => (bool) $form->soutient_sna,
-            'wants_info' => (bool) $form->wants_info,
-            'declaration_honneur' => (bool) $form->declaration_honneur,
-            'consents_rgpd' => (bool) $form->consents_rgpd,
-            'don_amount' => $form->don_amount_cents !== null && $form->don_amount_cents > 0
-                ? number_format($form->don_amount_cents / 100, 2, '.', '')
-                : '',
-            'coupon_code' => $form->coupon_code ?? '',
-            'coupon_discount_cents' => $this->couponDiscountOnRetry($form),
-        ];
+        return [...$form->toFormData(), 'coupon_discount_cents' => $this->couponDiscountOnRetry($form)];
     }
 
     /**

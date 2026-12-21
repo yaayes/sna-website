@@ -4,14 +4,13 @@ namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\SyncAdhesionMembership;
+use App\Concerns\HandlesAdhesionSubmissions;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Forms\SaveAidantAdhesionDraftRequest;
 use App\Http\Requests\Forms\StoreAidantAdhesionFormRequest;
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\FormSubmission;
-use App\Models\Payment;
-use App\Services\CawlPaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,6 +22,8 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class AidantAdhesionFormController extends Controller
 {
+    use HandlesAdhesionSubmissions;
+
     private const PAYMENT_FORM_SESSION_KEY = 'adhesion_payment_form_id';
 
     public function show(): Response
@@ -126,7 +127,7 @@ class AidantAdhesionFormController extends Controller
             'step' => $form->draft_step ?? 0,
             'draft_token' => $form->draft_token,
             'draft_id' => $form->id,
-            'data' => $this->buildFormDataFromDraft($form),
+            'data' => $form->toFormData(),
         ]);
     }
 
@@ -137,12 +138,6 @@ class AidantAdhesionFormController extends Controller
             isset($validated['pending_form_id']) ? (int) $validated['pending_form_id'] : null,
             $validated['draft_token'] ?? null,
         );
-
-        $aidants = $validated['aidants'] ?? [];
-        $primaryAidant = $aidants[0] ?? [];
-        $primaryAide = $aides[0] ?? [];
-        $aides = $validated['aides'] ?? [];
-        $primaryAide = $aides[0] ?? [];
 
         // Resolve coupon server-side
         if ($this->keepsItsCoupon($reusableForm, $validated['coupon_code'] ?? null)) {
@@ -158,40 +153,12 @@ class AidantAdhesionFormController extends Controller
 
         $donAmountCents = $this->normalizeDonationAmountToCents($validated['don_amount'] ?? null);
 
-        $payload = array_merge($validated, [
-            'aidants' => $aidants,
-            'aides' => $aides,
-            'genre' => $validated['genre'] ?? ($primaryAidant['genre'] ?? null),
-            'nom' => $validated['nom'] ?? ($primaryAidant['nom'] ?? null),
-            'prenom' => $validated['prenom'] ?? ($primaryAidant['prenom'] ?? null),
-            'age' => $validated['age'] ?? ($primaryAidant['age'] ?? null),
-            'email' => $validated['email'] ?? ($primaryAidant['email'] ?? null),
-            'phone' => $validated['phone'] ?? ($primaryAidant['phone'] ?? null),
-            'departement' => $validated['departement'] ?? ($primaryAidant['departement'] ?? null),
-            'commune' => $validated['commune'] ?? ($primaryAidant['commune'] ?? null),
-            'aidant_type' => $validated['aidant_type'] ?? ($primaryAide['aidant_type'] ?? ($primaryAidant['aidant_type'] ?? null)),
-            'aidant_type_autre_precisions' => $validated['aidant_type_autre_precisions'] ?? ($primaryAide['aidant_type_autre_precisions'] ?? ($primaryAidant['aidant_type_autre_precisions'] ?? null)),
-            'situation_familiale' => $validated['situation_familiale'] ?? ($primaryAide['situation_familiale'] ?? ($primaryAidant['situation_familiale'] ?? null)),
-            'situation_familiale_autre_precisions' => $validated['situation_familiale_autre_precisions'] ?? ($primaryAide['situation_familiale_autre_precisions'] ?? ($primaryAidant['situation_familiale_autre_precisions'] ?? null)),
-            'aide_tranche_age' => $validated['aide_tranche_age'] ?? ($primaryAide['aide_tranche_age'] ?? null),
-            'aide_age' => $validated['aide_age'] ?? ($primaryAide['aide_age'] ?? null),
-            'type_situation' => $validated['type_situation'] ?? ($primaryAide['type_situation'] ?? []),
-            'type_situation_autre_precisions' => $validated['type_situation_autre_precisions'] ?? ($primaryAide['type_situation_autre_precisions'] ?? null),
-            'reconnaissance_administrative' => $validated['reconnaissance_administrative'] ?? ($primaryAide['reconnaissance_administrative'] ?? null),
-            'aide_genre' => $validated['aide_genre'] ?? ($primaryAide['aide_genre'] ?? null),
-            'scolarisation' => $validated['scolarisation'] ?? ($primaryAide['scolarisation'] ?? null),
-            'scolarisation_autre_precisions' => $validated['scolarisation_autre_precisions'] ?? ($primaryAide['scolarisation_autre_precisions'] ?? null),
-            'situation_adulte' => $validated['situation_adulte'] ?? ($primaryAide['situation_adulte'] ?? null),
-            'situation_adulte_autre_precisions' => $validated['situation_adulte_autre_precisions'] ?? ($primaryAide['situation_adulte_autre_precisions'] ?? null),
-            'lieu_habitation' => $validated['lieu_habitation'] ?? ($primaryAide['lieu_habitation'] ?? null),
-            'lieu_habitation_autre_precisions' => $validated['lieu_habitation_autre_precisions'] ?? ($primaryAide['lieu_habitation_autre_precisions'] ?? null),
+        $payload = array_merge($this->adhesionAttributes($validated), [
             'don_amount_cents' => $donAmountCents,
             'coupon_id' => $couponId,
             'coupon_code' => $couponCode,
             'coupon_discount_cents' => $couponDiscountCents > 0 ? $couponDiscountCents : null,
         ]);
-
-        unset($payload['don_amount'], $payload['pending_form_id']);
 
         // Draft fields must not be carried over to a completed submission.
         // If the user triggered saveDraft() after a cancelled payment (creating a new
@@ -230,14 +197,7 @@ class AidantAdhesionFormController extends Controller
                     }
 
                     if (! $submission) {
-                        $submission = FormSubmission::create([
-                            'email' => $form->email,
-                            'type' => 'adhesion',
-                            'formable_type' => AidantAdhesionForm::class,
-                            'formable_id' => $form->id,
-                            'access_token' => Str::random(64),
-                            'token_expires_at' => now()->addDays(30),
-                        ]);
+                        $submission = $this->createAdhesionSubmission($form);
                     }
 
                     return $this->redirectToPaymentOrSuccess($form, $submission, $totalCents);
@@ -250,14 +210,7 @@ class AidantAdhesionFormController extends Controller
                 'draft_completed_at' => now(),
             ]));
 
-            $submission = FormSubmission::create([
-                'email' => $form->email,
-                'type' => 'adhesion',
-                'formable_type' => AidantAdhesionForm::class,
-                'formable_id' => $form->id,
-                'access_token' => Str::random(64),
-                'token_expires_at' => now()->addDays(30),
-            ]);
+            $submission = $this->createAdhesionSubmission($form);
 
             return $this->redirectToPaymentOrSuccess($form, $submission, $totalCents);
         });
@@ -317,25 +270,11 @@ class AidantAdhesionFormController extends Controller
         (new SyncAdhesionMembership)($form);
 
         if ($totalCents > 0) {
-            $merchantReference = 'ADH-'.strtoupper(Str::random(10));
-            $returnUrl = route('payment.return');
-            $webhookUrl = route('payment.webhook');
-
-            $cawl = app(CawlPaymentService::class);
-            $checkout = $cawl->createHostedCheckout($totalCents, $merchantReference, $returnUrl, $webhookUrl);
-
-            Payment::create([
-                'form_submission_id' => $submission->id,
-                'merchant_reference' => $merchantReference,
-                'hosted_checkout_id' => $checkout['hosted_checkout_id'],
-                'amount_cents' => $totalCents,
-                'currency' => 'EUR',
-                'status' => 'pending',
-            ]);
+            $redirectUrl = $this->startCheckout($submission, $totalCents, 'ADH');
 
             session()->put(self::PAYMENT_FORM_SESSION_KEY, $form->id);
 
-            return Inertia::location($checkout['redirect_url']);
+            return Inertia::location($redirectUrl);
         }
 
         (new NotifyOnFormSubmissionCreated)($submission);
@@ -375,54 +314,6 @@ class AidantAdhesionFormController extends Controller
             'consents_rgpd' => $validated['consents_rgpd'] ?? false,
             'don_amount_cents' => $this->normalizeDonationAmountToCents($validated['don_amount'] ?? null),
             'coupon_code' => isset($validated['coupon_code']) ? strtoupper(trim($validated['coupon_code'])) : null,
-        ];
-    }
-
-    private function normalizeDonationAmountToCents(mixed $donAmount): ?int
-    {
-        if ($donAmount === null || $donAmount === '') {
-            return null;
-        }
-
-        $amount = (float) $donAmount;
-
-        if ($amount <= 0) {
-            return null;
-        }
-
-        return (int) round($amount * 100);
-    }
-
-    private function buildFormDataFromDraft(AidantAdhesionForm $form): array
-    {
-        return [
-            'aidants' => $form->aidants ?? [],
-            'aides' => $form->aides ?? [],
-            'aide_tranche_age' => $form->aide_tranche_age ?? '',
-            'aide_age' => $form->aide_age ?? '',
-            'type_situation' => $form->type_situation ?? [],
-            'type_situation_autre_precisions' => $form->type_situation_autre_precisions ?? '',
-            'reconnaissance_administrative' => $form->reconnaissance_administrative ?? '',
-            'aide_genre' => $form->aide_genre ?? '',
-            'scolarisation' => $form->scolarisation ?? '',
-            'scolarisation_autre_precisions' => $form->scolarisation_autre_precisions ?? '',
-            'situation_adulte' => $form->situation_adulte ?? '',
-            'situation_adulte_autre_precisions' => $form->situation_adulte_autre_precisions ?? '',
-            'lieu_habitation' => $form->lieu_habitation ?? '',
-            'lieu_habitation_autre_precisions' => $form->lieu_habitation_autre_precisions ?? '',
-            'impacts' => $form->impacts ?? [],
-            'impacts_autre_precisions' => $form->impacts_autre_precisions ?? '',
-            'situation_professionnelle' => $form->situation_professionnelle ?? '',
-            'expression_libre' => $form->expression_libre ?? '',
-            'soutient_sna' => (bool) $form->soutient_sna,
-            'wants_info' => (bool) $form->wants_info,
-            'declaration_honneur' => (bool) $form->declaration_honneur,
-            'consents_rgpd' => (bool) $form->consents_rgpd,
-            'don_amount' => $form->don_amount_cents !== null && $form->don_amount_cents > 0
-                ? number_format($form->don_amount_cents / 100, 2, '.', '')
-                : '',
-            'coupon_code' => $form->coupon_code ?? '',
-            'coupon_discount_cents' => $form->coupon_discount_cents ?? 0,
         ];
     }
 }

@@ -19,6 +19,7 @@ use App\Http\Controllers\Forms\FormAccessController;
 use App\Http\Controllers\Forms\MoiAussiFormController;
 use App\Http\Controllers\Forms\PartenaireFormController;
 use App\Http\Controllers\Forms\RejoindreSnaFormController;
+use App\Http\Controllers\Forms\RenewalController;
 use App\Http\Controllers\Forms\SoutienFormController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PressArticleController;
@@ -89,6 +90,8 @@ Route::get('/formulaire/adhesion', [AidantAdhesionFormController::class, 'show']
 Route::get('/formulaire/adhesion/validate-coupon', [AidantAdhesionFormController::class, 'validateCoupon'])->name('forms.adhesion.validate-coupon');
 Route::post('/formulaire/adhesion/draft', [AidantAdhesionFormController::class, 'saveDraft'])->name('forms.adhesion.draft.save');
 Route::get('/formulaire/adhesion/draft', [AidantAdhesionFormController::class, 'fetchDraft'])->name('forms.adhesion.draft.fetch');
+Route::get('/formulaire/renouvellement/coupon', [RenewalController::class, 'validateCoupon'])->name('forms.renewal.validate-coupon');
+Route::get('/formulaire/renouvellement/{member}/{year}', [RenewalController::class, 'show'])->whereNumber(['member', 'year'])->name('forms.renewal.page');
 Route::get('/formulaire/soutien', [SoutienFormController::class, 'show'])->name('forms.soutien.page');
 Route::get('/formulaire/partenaire', [PartenaireFormController::class, 'show'])->name('forms.partenaire.page');
 Route::inertia('/formulaire/moi-aussi', 'forms/moi-aussi')->name('forms.moi-aussi.page');
@@ -96,6 +99,7 @@ Route::inertia('/formulaire/contact', 'forms/contact')->name('forms.contact.page
 
 // Form submissions (no auth required)
 Route::post('/formulaire/adhesion', [AidantAdhesionFormController::class, 'store'])->name('forms.adhesion.store');
+Route::post('/formulaire/renouvellement/{member}/{year}', [RenewalController::class, 'store'])->whereNumber(['member', 'year'])->name('forms.renewal.store');
 Route::post('/formulaire/soutien', [SoutienFormController::class, 'store'])->name('forms.soutien.store');
 Route::post('/formulaire/partenaire', [PartenaireFormController::class, 'store'])->name('forms.partenaire.store');
 Route::post('/formulaire/moi-aussi', [MoiAussiFormController::class, 'store'])->name('forms.moi-aussi.store');

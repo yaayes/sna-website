@@ -44,6 +44,7 @@ class AidantAdhesionFormController extends Controller
             'entries' => $query->paginate(20)->withQueryString()->through(fn (AidantAdhesionForm $form) => [
                 'id' => $form->id,
                 'ref' => $form->ref,
+                'renewal_year' => $form->kind === AidantAdhesionForm::KIND_RENEWAL ? $form->membership_year : null,
                 'nom' => $form->nom,
                 'prenom' => $form->prenom,
                 'email' => $form->email,
