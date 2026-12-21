@@ -15,6 +15,7 @@ use App\Services\CawlPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Mockery\MockInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class RenewalFoundationsTest extends TestCase
@@ -135,6 +136,62 @@ class RenewalFoundationsTest extends TestCase
         $this->assertSame($partial->id, AidantAdhesionForm::sole()->coupon_id);
         $this->assertSame(0, $free->completedAdhesions()->count());
         $this->assertSame(0, $partial->completedAdhesions()->count());
+    }
+
+    /**
+     * @param  array<string, mixed>  $change
+     */
+    #[DataProvider('couponsRefusedSinceTheFirstSubmission')]
+    public function test_retrying_a_failed_donation_keeps_the_membership_when_the_coupon_is_no_longer_accepted(array $change): void
+    {
+        $this->fakeCawlHostedCheckout();
+        $coupon = Coupon::factory()->create(['code' => 'GRATUIT', 'discount_cents' => 2000]);
+
+        $this->post(route('forms.adhesion.store'), $this->adhesionPayload('GRATUIT', ['don_amount' => '10']));
+        $form = AidantAdhesionForm::sole();
+        $form->submission->payments()->update(['status' => 'cancelled']);
+        $coupon->update($change);
+        $this->assertFalse($coupon->fresh()->isValid());
+
+        $this->post(route('forms.adhesion.store'), $this->adhesionPayload('gratuit', [
+            'don_amount' => '15',
+            'pending_form_id' => $form->id,
+        ]));
+
+        $form->refresh();
+        $this->assertSame(AidantAdhesionForm::STATUS_COMPLETED, $form->status);
+        $this->assertSame($coupon->id, $form->coupon_id);
+        $this->assertSame(1, Membership::count());
+        $this->assertSame(1500, Payment::latest('id')->first()->amount_cents);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function couponsRefusedSinceTheFirstSubmission(): array
+    {
+        return [
+            'limit reached by the same form' => [['max_uses' => 1]],
+            'expired' => [['expires_at' => '2020-01-01']],
+            'deactivated' => [['is_active' => false]],
+        ];
+    }
+
+    public function test_a_refused_coupon_is_not_carried_over_to_a_new_adhesion_after_a_paid_one(): void
+    {
+        $this->fakeCawlHostedCheckout();
+        $coupon = Coupon::factory()->create(['code' => 'GRATUIT', 'discount_cents' => 2000]);
+
+        $this->post(route('forms.adhesion.store'), $this->adhesionPayload('GRATUIT', ['don_amount' => '10']));
+        $paid = AidantAdhesionForm::sole();
+        $paid->submission->payments()->update(['status' => 'captured']);
+        $coupon->update(['is_active' => false]);
+
+        $this->post(route('forms.adhesion.store'), $this->adhesionPayload('GRATUIT', ['pending_form_id' => $paid->id]));
+
+        $new = AidantAdhesionForm::whereKeyNot($paid->id)->sole();
+        $this->assertNull($new->coupon_id);
+        $this->assertSame(AidantAdhesionForm::STATUS_PENDING_PAYMENT, $new->status);
     }
 
     public function test_renaming_a_coupon_keeps_its_uses(): void
