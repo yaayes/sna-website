@@ -5,20 +5,28 @@ namespace Tests;
 use App\Services\CawlPaymentService;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Fortify\Features;
+use LogicException;
 use Mockery;
 use Mockery\MockInterface;
 
 abstract class TestCase extends BaseTestCase
 {
     /**
-     * Bind a CAWL client without expectations, so a test that reaches the payment
-     * platform without mocking it fails instead of calling the real CAWL API.
+     * Bind a CAWL client that must never be called, so a test that reaches the payment
+     * platform without mocking it fails instead of calling the real CAWL API. Mockery checks
+     * this again at teardown, so the test fails even when the application caught the exception.
      */
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->instance(CawlPaymentService::class, Mockery::mock(CawlPaymentService::class));
+        $this->instance(CawlPaymentService::class, Mockery::mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            // One call per method: shouldNotReceive() ignores every name after the first.
+            foreach (array_diff(get_class_methods(CawlPaymentService::class), ['__construct']) as $method) {
+                $mock->shouldNotReceive($method)
+                    ->andThrow(new LogicException('This test calls CAWL without mocking CawlPaymentService.'));
+            }
+        }));
     }
 
     protected function skipUnlessFortifyFeature(string $feature, ?string $message = null): void
