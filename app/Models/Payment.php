@@ -12,8 +12,12 @@ class Payment extends Model
     /** @use HasFactory<PaymentFactory> */
     use HasFactory;
 
+    /** The money is captured, or authorised and about to be. */
+    public const SUCCESSFUL_STATUSES = ['captured', 'authorized'];
+
     protected $fillable = [
         'form_submission_id',
+        'coupon_id',
         'merchant_reference',
         'hosted_checkout_id',
         'amount_cents',
@@ -38,6 +42,14 @@ class Payment extends Model
         return $this->belongsTo(FormSubmission::class);
     }
 
+    /**
+     * The coupon whose discount is included in the amount, if any.
+     */
+    public function coupon(): BelongsTo
+    {
+        return $this->belongsTo(Coupon::class);
+    }
+
     public function isCaptured(): bool
     {
         return $this->status === 'captured';
@@ -45,7 +57,7 @@ class Payment extends Model
 
     public function isSuccessful(): bool
     {
-        return in_array($this->status, ['captured', 'authorized']);
+        return in_array($this->status, self::SUCCESSFUL_STATUSES);
     }
 
     public function isFailed(): bool

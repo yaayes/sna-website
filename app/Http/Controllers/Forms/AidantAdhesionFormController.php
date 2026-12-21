@@ -222,7 +222,7 @@ class AidantAdhesionFormController extends Controller
                     $form->refresh();
 
                     // A payment retry may switch to another coupon: give the previous one its use back.
-                    $previousCoupon?->syncUsesCount();
+                    DB::afterCommit(fn () => $previousCoupon?->syncUsesCount());
 
                     if (! $submission) {
                         $submission = FormSubmission::create([
@@ -292,7 +292,11 @@ class AidantAdhesionFormController extends Controller
     {
         // Free adhesions, and adhesions whose fee is covered by a coupon, count straight away.
         (new SyncAdhesionMembership)($form);
-        $form->coupon?->syncUsesCount();
+
+        if ($form->status === AidantAdhesionForm::STATUS_COMPLETED) {
+            // After the commit, so the coupon is not locked while CAWL answers.
+            DB::afterCommit(fn () => $form->coupon?->syncUsesCount());
+        }
 
         if ($totalCents > 0) {
             $merchantReference = 'ADH-'.strtoupper(Str::random(10));
@@ -304,6 +308,7 @@ class AidantAdhesionFormController extends Controller
 
             Payment::create([
                 'form_submission_id' => $submission->id,
+                'coupon_id' => $form->coupon_id,
                 'merchant_reference' => $merchantReference,
                 'hosted_checkout_id' => $checkout['hosted_checkout_id'],
                 'amount_cents' => $totalCents,
