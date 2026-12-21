@@ -90,7 +90,7 @@ class CouponScopeTest extends TestCase
         $form = AidantAdhesionForm::sole();
         $this->assertNull($form->coupon_code);
         $this->assertNull($form->coupon_discount_cents);
-        $this->assertSame(0, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
     }
 
     public function test_adhesion_page_never_prefills_the_renewal_default_coupon(): void

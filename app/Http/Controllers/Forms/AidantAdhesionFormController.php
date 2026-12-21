@@ -145,9 +145,16 @@ class AidantAdhesionFormController extends Controller
         $primaryAide = $aides[0] ?? [];
 
         // Resolve coupon server-side
-        $coupon = Coupon::findValidForScope($validated['coupon_code'] ?? null, Coupon::SCOPE_ADHESION);
-        $couponCode = $coupon?->code;
-        $couponDiscountCents = $coupon?->discount_cents ?? 0;
+        if ($this->keepsItsCoupon($reusableForm, $validated['coupon_code'] ?? null)) {
+            $couponId = $reusableForm->coupon_id;
+            $couponCode = $reusableForm->coupon_code;
+            $couponDiscountCents = $reusableForm->coupon_discount_cents ?? 0;
+        } else {
+            $coupon = Coupon::findValidForScope($validated['coupon_code'] ?? null, Coupon::SCOPE_ADHESION);
+            $couponId = $coupon?->id;
+            $couponCode = $coupon?->code;
+            $couponDiscountCents = $coupon?->discount_cents ?? 0;
+        }
 
         $donAmountCents = $this->normalizeDonationAmountToCents($validated['don_amount'] ?? null);
 
@@ -179,6 +186,7 @@ class AidantAdhesionFormController extends Controller
             'lieu_habitation' => $validated['lieu_habitation'] ?? ($primaryAide['lieu_habitation'] ?? null),
             'lieu_habitation_autre_precisions' => $validated['lieu_habitation_autre_precisions'] ?? ($primaryAide['lieu_habitation_autre_precisions'] ?? null),
             'don_amount_cents' => $donAmountCents,
+            'coupon_id' => $couponId,
             'coupon_code' => $couponCode,
             'coupon_discount_cents' => $couponDiscountCents > 0 ? $couponDiscountCents : null,
         ]);
@@ -203,28 +211,22 @@ class AidantAdhesionFormController extends Controller
             ? AidantAdhesionForm::STATUS_PENDING_PAYMENT
             : AidantAdhesionForm::STATUS_COMPLETED;
 
-        return DB::transaction(function () use ($payload, $reusableForm, $coupon, $totalCents, $status) {
+        return DB::transaction(function () use ($payload, $reusableForm, $totalCents, $status) {
             if ($reusableForm) {
                 $form = $reusableForm;
                 $submission = $form->submission;
 
                 // Only reuse if this submission is pending (not already captured)
-                $isCaptured = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
-
-                if (! $isCaptured) {
-                    $isFirstSubmission = $form->status === AidantAdhesionForm::STATUS_DRAFT;
-                    $previousCouponCode = $form->coupon_code;
-
+                if (! $this->hasSuccessfulPayment($form)) {
                     $form->update(array_merge($payload, [
                         'status' => $status,
                         'draft_completed_at' => now(),
                     ]));
                     $form->refresh();
 
-                    // Count a coupon use when a draft is submitted for the first time, or when a
-                    // payment retry switches to another coupon; a plain retry is not a new use.
-                    if ($coupon && ($isFirstSubmission || $previousCouponCode !== $coupon->code)) {
-                        $coupon->increment('uses_count');
+                    if ($submission && $submission->email !== $form->email) {
+                        // The confirmation and its access link must only reach the corrected address.
+                        $submission->forceFill(['email' => $form->email, 'notified_at' => null])->save();
                     }
 
                     if (! $submission) {
@@ -248,10 +250,6 @@ class AidantAdhesionFormController extends Controller
                 'draft_completed_at' => now(),
             ]));
 
-            if ($coupon) {
-                $coupon->increment('uses_count');
-            }
-
             $submission = FormSubmission::create([
                 'email' => $form->email,
                 'type' => 'adhesion',
@@ -263,6 +261,24 @@ class AidantAdhesionFormController extends Controller
 
             return $this->redirectToPaymentOrSuccess($form, $submission, $totalCents);
         });
+    }
+
+    /**
+     * Whether a retry keeps the coupon that already completed the adhesion. Only its donation is
+     * still unpaid, so a coupon that expired or reached its limit since must not undo the membership.
+     */
+    private function keepsItsCoupon(?AidantAdhesionForm $form, ?string $submittedCode): bool
+    {
+        return $form !== null
+            && $form->status === AidantAdhesionForm::STATUS_COMPLETED
+            && $form->coupon_code !== null
+            && $form->coupon_code === strtoupper(trim((string) $submittedCode))
+            && ! $this->hasSuccessfulPayment($form);
+    }
+
+    private function hasSuccessfulPayment(AidantAdhesionForm $form): bool
+    {
+        return (bool) $form->submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
     }
 
     /**

@@ -20,8 +20,20 @@ class AidantAdhesionForm extends Model
 
     public const STATUS_COMPLETED = 'completed';
 
+    /** A person joining the SNA through the public form. */
+    public const KIND_ADHESION = 'adhesion';
+
+    /** A member renewing for another year. */
+    public const KIND_RENEWAL = 'renewal';
+
+    protected $attributes = [
+        'kind' => self::KIND_ADHESION,
+    ];
+
     protected $fillable = [
         'ref',
+        'kind',
+        'membership_year',
         'draft_token',
         'draft_step',
         'draft_saved_at',
@@ -62,6 +74,7 @@ class AidantAdhesionForm extends Model
         'consents_rgpd',
         'declaration_honneur',
         'don_amount_cents',
+        'coupon_id',
         'coupon_code',
         'coupon_discount_cents',
     ];
@@ -78,6 +91,7 @@ class AidantAdhesionForm extends Model
             'consents_rgpd' => 'boolean',
             'declaration_honneur' => 'boolean',
             'draft_step' => 'integer',
+            'membership_year' => 'integer',
             'draft_saved_at' => 'datetime',
             'draft_completed_at' => 'datetime',
             'status' => 'string',
@@ -87,6 +101,30 @@ class AidantAdhesionForm extends Model
     public function member(): BelongsTo
     {
         return $this->belongsTo(Member::class);
+    }
+
+    public function coupon(): BelongsTo
+    {
+        return $this->belongsTo(Coupon::class);
+    }
+
+    /**
+     * The calendar year this form gives a membership for: the target year of a renewal,
+     * otherwise the year the form was created in.
+     */
+    public function membershipYear(): int
+    {
+        return $this->membership_year ?? $this->created_at->year;
+    }
+
+    /**
+     * Keep only the forms that count for a membership of the given year.
+     */
+    public function scopeForMembershipYear(Builder $query, int $year): void
+    {
+        $query->where(fn (Builder $forms) => $forms
+            ->where('membership_year', $year)
+            ->orWhere(fn (Builder $undated) => $undated->whereNull('membership_year')->whereYear('created_at', $year)));
     }
 
     /**

@@ -44,6 +44,14 @@ class AidantAdhesionFormFactory extends Factory
         ]);
     }
 
+    public function renewalFor(int $year): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'kind' => AidantAdhesionForm::KIND_RENEWAL,
+            'membership_year' => $year,
+        ]);
+    }
+
     public function completed(): static
     {
         return $this->state(fn (array $attributes) => [

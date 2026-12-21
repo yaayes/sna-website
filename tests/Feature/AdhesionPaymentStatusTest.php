@@ -219,7 +219,7 @@ class AdhesionPaymentStatusTest extends TestCase
 
     // ─── Coupon usage ───────────────────────────────────────────────────────────
 
-    public function test_coupon_use_is_counted_once_across_a_draft_submission_and_a_payment_retry(): void
+    public function test_coupon_use_is_never_counted_while_the_fee_is_unpaid(): void
     {
         $coupon = Coupon::factory()->create(['code' => 'REDUC10', 'discount_cents' => 1000]);
         $otherCoupon = Coupon::factory()->create(['code' => 'REDUC15', 'discount_cents' => 1500]);
@@ -239,14 +239,14 @@ class AdhesionPaymentStatusTest extends TestCase
             'coupon_code' => 'REDUC10',
         ]));
 
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
 
         $this->post(route('forms.adhesion.store'), $this->validAdhesionPayload([
             'pending_form_id' => $draft->json('draft_id'),
             'coupon_code' => 'REDUC10',
         ]));
 
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
 
         $this->post(route('forms.adhesion.store'), $this->validAdhesionPayload([
             'pending_form_id' => $draft->json('draft_id'),
@@ -254,7 +254,9 @@ class AdhesionPaymentStatusTest extends TestCase
         ]));
 
         $this->assertSame(1, AidantAdhesionForm::count());
-        $this->assertSame(1, $otherCoupon->fresh()->uses_count);
+        $this->assertSame($otherCoupon->id, AidantAdhesionForm::sole()->coupon_id);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
+        $this->assertSame(0, $otherCoupon->completedAdhesions()->count());
     }
 
     // ─── Reuse protection ───────────────────────────────────────────────────────

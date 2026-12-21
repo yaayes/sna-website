@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Models\AidantAdhesionForm;
+use App\Models\Coupon;
 use App\Models\FormSubmission;
 use App\Models\PartenaireForm;
 use App\Models\Payment;
@@ -223,8 +224,21 @@ class PaymentController extends Controller
                 ? number_format($form->don_amount_cents / 100, 2, '.', '')
                 : '',
             'coupon_code' => $form->coupon_code ?? '',
-            'coupon_discount_cents' => $form->coupon_discount_cents ?? 0,
+            'coupon_discount_cents' => $this->couponDiscountOnRetry($form),
         ];
+    }
+
+    /**
+     * The discount a retry will really get: a completed adhesion keeps its coupon, otherwise the
+     * coupon must still be valid. Without a discount, the page checks the code and says why.
+     */
+    private function couponDiscountOnRetry(AidantAdhesionForm $form): int
+    {
+        if ($form->status === AidantAdhesionForm::STATUS_COMPLETED) {
+            return $form->coupon_discount_cents ?? 0;
+        }
+
+        return Coupon::findValidForScope($form->coupon_code, Coupon::SCOPE_ADHESION)?->discount_cents ?? 0;
     }
 
     private function buildSoutienPrefillData(SoutienForm $form): array

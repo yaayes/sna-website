@@ -58,7 +58,7 @@ class AdhesionFormCouponTest extends TestCase
         $this->assertEquals(2000, $form->coupon_discount_cents);
 
         $coupon->refresh();
-        $this->assertEquals(1, $coupon->uses_count);
+        $this->assertEquals(1, $coupon->completedAdhesions()->count());
     }
 
     public function test_invalid_coupon_is_ignored(): void

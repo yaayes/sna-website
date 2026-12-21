@@ -5,6 +5,7 @@ namespace App\Models;
 use Database\Factories\CouponFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Coupon extends Model
 {
@@ -25,7 +26,6 @@ class Coupon extends Model
         'description',
         'discount_cents',
         'max_uses',
-        'uses_count',
         'expires_at',
         'is_active',
         'is_default',
@@ -38,6 +38,14 @@ class Coupon extends Model
             'is_active' => 'boolean',
             'is_default' => 'boolean',
         ];
+    }
+
+    /**
+     * The adhesions this coupon was used for. Unpaid ones do not count as a use.
+     */
+    public function completedAdhesions(): HasMany
+    {
+        return $this->hasMany(AidantAdhesionForm::class)->where('status', AidantAdhesionForm::STATUS_COMPLETED);
     }
 
     /**
@@ -76,7 +84,8 @@ class Coupon extends Model
             return false;
         }
 
-        if ($this->max_uses !== null && $this->uses_count >= $this->max_uses) {
+        // Uses only count once paid, so checkouts opened before that may exceed the limit.
+        if ($this->max_uses !== null && $this->completedAdhesions()->count() >= $this->max_uses) {
             return false;
         }
 

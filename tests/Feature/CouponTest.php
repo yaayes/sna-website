@@ -17,7 +17,6 @@ class CouponTest extends TestCase
             'is_active' => true,
             'expires_at' => null,
             'max_uses' => null,
-            'uses_count' => 0,
         ]);
 
         $this->assertTrue($coupon->isValid());

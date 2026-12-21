@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -23,7 +24,6 @@ class CouponFactory extends Factory
             'description' => $this->faker->optional()->sentence(),
             'discount_cents' => 2000,
             'max_uses' => null,
-            'uses_count' => 0,
             'expires_at' => null,
             'is_active' => true,
             'is_default' => false,
@@ -52,6 +52,8 @@ class CouponFactory extends Factory
 
     public function exhausted(): static
     {
-        return $this->state(['max_uses' => 1, 'uses_count' => 1]);
+        return $this->state(['max_uses' => 1])->afterCreating(
+            fn (Coupon $coupon) => AidantAdhesionForm::factory()->completed()->create(['coupon_id' => $coupon->id]),
+        );
     }
 }
