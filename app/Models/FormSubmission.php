@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Database\Factories\FormSubmissionFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -40,6 +41,16 @@ class FormSubmission extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
+    }
+
+    /**
+     * The same person may have typed their email with different capitals from one form to another.
+     *
+     * @param  Builder<FormSubmission>  $query
+     */
+    public function scopeForEmail(Builder $query, string $email): void
+    {
+        $query->whereRaw('lower(trim(email)) = ?', [Member::normalizeEmail($email)]);
     }
 
     public function isTokenValid(): bool

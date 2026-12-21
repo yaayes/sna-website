@@ -42,7 +42,7 @@ class FormSubmissionAdminNotification extends Notification implements ShouldQueu
      */
     private function getPaymentInfo(): ?array
     {
-        $payment = $this->submission->payments()->latest('id')->first();
+        $payment = $this->submission->payments()->whereIn('status', ['captured', 'authorized'])->latest('id')->first();
 
         if (! $payment instanceof Payment) {
             return null;

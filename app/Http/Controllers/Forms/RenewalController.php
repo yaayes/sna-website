@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Actions\RefreshPaymentStatus;
+use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Actions\SyncAdhesionMembership;
 use App\Concerns\HandlesAdhesionSubmissions;
 use App\Http\Controllers\Controller;
@@ -10,12 +12,14 @@ use App\Http\Requests\Forms\StoreRenewalRequest;
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\Member;
+use App\Models\Payment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
  * Yearly renewal of a membership, opened from the member's personal signed link.
@@ -23,6 +27,8 @@ use Symfony\Component\HttpFoundation\Response;
 class RenewalController extends Controller
 {
     use HandlesAdhesionSubmissions;
+
+    public const PAYMENT_FORM_SESSION_KEY = 'renewal_payment_form_id';
 
     public function show(Request $request, int $member, int $year): Response
     {
@@ -32,13 +38,17 @@ class RenewalController extends Controller
             return $this->statusPage($request, 'invalid', Response::HTTP_FORBIDDEN);
         }
 
+        $this->refreshPendingPayments($renewingMember, $year);
+
         if ($renewingMember->hasMembershipFor($year)) {
             return $this->statusPage($request, 'renewed', Response::HTTP_OK, [
                 'year' => $year,
                 'memberName' => $renewingMember->prenom,
-                'donationFailed' => (bool) session('renewal_payment_failed'),
+                'donationFailed' => $this->donationFailed($renewingMember, $year),
             ]);
         }
+
+        $lastPayment = $renewingMember->pendingRenewal($year)?->submission?->payments()->latest('id')->first();
 
         return $this->personalPage($request, 'forms/adhesion', [
             'membershipFeeCents' => config('cawl.membership_fee_cents'),
@@ -47,7 +57,11 @@ class RenewalController extends Controller
                 'year' => $year,
                 'memberName' => $renewingMember->prenom,
                 'submitUrl' => $request->getRequestUri(),
-                'paymentFailed' => (bool) session('renewal_payment_failed'),
+                'lastPayment' => match (true) {
+                    $lastPayment === null => null,
+                    $lastPayment->isFailed() => 'failed',
+                    default => 'unconfirmed',
+                },
             ],
         ]);
     }
@@ -72,12 +86,15 @@ class RenewalController extends Controller
             'draft_completed_at' => now(),
         ]);
 
-        return DB::transaction(function () use ($request, $member, $year, $attributes, $feeDueCents, $donationCents): RedirectResponse|Response {
+        // A payment made in the meantime must complete the renewal, not be asked for twice.
+        $this->refreshPendingPayments(Member::findOrFail($member), $year);
+
+        [$submission, $checkoutUrl] = DB::transaction(function () use ($member, $year, $attributes, $feeDueCents, $donationCents): array {
             // Submitting twice at the same time must not create two renewals.
             $renewingMember = Member::query()->lockForUpdate()->findOrFail($member);
 
             if ($renewingMember->hasMembershipFor($year)) {
-                return redirect()->to($request->getRequestUri());
+                return [null, null];
             }
 
             $form = $renewingMember->pendingRenewal($year) ?? new AidantAdhesionForm;
@@ -89,15 +106,21 @@ class RenewalController extends Controller
             }
 
             $totalCents = $feeDueCents + ($donationCents ?? 0);
+            $checkoutUrl = $totalCents > 0 ? $this->startCheckout($submission, $totalCents, 'REN') : null;
 
-            if ($totalCents > 0) {
-                return Inertia::location($this->startCheckout($submission, $totalCents, 'REN'));
-            }
+            session()->put(self::PAYMENT_FORM_SESSION_KEY, $form->id);
 
-            (new NotifyOnFormSubmissionCreated)($submission);
-
-            return redirect()->to($request->getRequestUri());
+            return [$submission, $checkoutUrl];
         });
+
+        // The membership is active, whether or not the member goes on to pay the donation.
+        if ($submission !== null && $feeDueCents === 0) {
+            (new NotifyOnFormSubmissionCreated)($submission);
+        }
+
+        return $checkoutUrl !== null
+            ? Inertia::location($checkoutUrl)
+            : redirect()->to($request->getRequestUri());
     }
 
     public function validateCoupon(Request $request): JsonResponse
@@ -116,8 +139,49 @@ class RenewalController extends Controller
     }
 
     /**
+     * Ask CAWL about the renewal's payments whose outcome is unknown, and complete the renewal if
+     * one of them succeeded.
+     */
+    private function refreshPendingPayments(Member $member, int $year): void
+    {
+        $submission = $member->pendingRenewal($year)?->submission;
+
+        foreach ($submission?->payments()->where('status', 'pending')->get() ?? [] as $payment) {
+            try {
+                app(RefreshPaymentStatus::class)($payment);
+            } catch (Throwable $exception) {
+                // CAWL forgets old checkouts, which must not prevent the member from renewing.
+                report($exception);
+            }
+
+            if ($payment->isSuccessful()) {
+                (new SyncAdhesionFormPaymentStatus)($submission);
+                (new NotifyOnFormSubmissionCreated)($submission);
+            }
+        }
+    }
+
+    /**
+     * Whether the member renewed for free but the donation they added could not be paid.
+     */
+    private function donationFailed(Member $member, int $year): bool
+    {
+        $renewal = $member->adhesionForms()
+            ->where('kind', AidantAdhesionForm::KIND_RENEWAL)
+            ->where('membership_year', $year)
+            ->where('status', AidantAdhesionForm::STATUS_COMPLETED)
+            ->latest('id')
+            ->first();
+
+        $payments = $renewal?->submission?->payments()->get() ?? collect();
+
+        return $payments->isNotEmpty() && $payments->every(fn (Payment $payment): bool => $payment->isFailed());
+    }
+
+    /**
      * The answers of the unpaid renewal if there is one, otherwise of the member's latest adhesion.
-     * Consents are asked again every year, and last year's donation is not carried over.
+     * The declaration and the GDPR consent are asked again every year, and last year's donation is
+     * not carried over. The choice to receive news (wants_info) stays as the member left it.
      *
      * @return array<string, mixed>
      */
@@ -130,9 +194,17 @@ class RenewalController extends Controller
         $coupon = Coupon::findValidForScope($pendingRenewal?->coupon_code, Coupon::SCOPE_RENEWAL)
             ?? Coupon::validDefault(Coupon::SCOPE_RENEWAL);
 
-        // Older forms only filled their own columns, not the list of aidants.
+        // Older forms only filled their own columns, not the lists of aidants and people cared for.
         $firstAidant = $data['aidants'][0] ?? $form?->only(['genre', 'age', 'phone', 'departement', 'commune']) ?? [];
         $data['aidants'][0] = array_merge($firstAidant, $member->only(['email', 'prenom', 'nom']));
+
+        if ($data['aides'] === [] && $form !== null) {
+            $data['aides'] = [$form->only([
+                'aide_genre', 'scolarisation', 'scolarisation_autre_precisions', 'situation_adulte', 'situation_adulte_autre_precisions',
+                'lieu_habitation', 'lieu_habitation_autre_precisions', 'aidant_type', 'aidant_type_autre_precisions',
+                'situation_familiale', 'situation_familiale_autre_precisions',
+            ])];
+        }
 
         if ($pendingRenewal === null) {
             $data = array_merge($data, ['declaration_honneur' => false, 'consents_rgpd' => false, 'don_amount' => '']);
@@ -154,7 +226,8 @@ class RenewalController extends Controller
     }
 
     /**
-     * Pages opened from a personal link must not be indexed, tracked or cached.
+     * Pages opened from a personal link must not be indexed, tracked or cached, nor send their
+     * address to the next page, which may be tracked.
      *
      * @param  array<string, mixed>  $props
      */
@@ -167,6 +240,7 @@ class RenewalController extends Controller
         ])->toResponse($request);
 
         $response->headers->set('Cache-Control', 'no-store, private');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
 
         return $response;
     }

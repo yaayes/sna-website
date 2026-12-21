@@ -31,6 +31,14 @@ class StoreRenewalRequest extends StoreAidantAdhesionFormRequest
         $this->merge([...$identity, 'aidants' => $aidants]);
     }
 
+    /**
+     * Errors go back to the personal link. The page sends no referrer to go back to.
+     */
+    protected function getRedirectUrl(): string
+    {
+        return $this->fullUrl();
+    }
+
     public function withValidator(Validator $validator): void
     {
         parent::withValidator($validator);

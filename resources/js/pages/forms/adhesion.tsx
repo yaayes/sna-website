@@ -17,7 +17,7 @@ type Renewal = {
     year: number;
     memberName: string;
     submitUrl: string;
-    paymentFailed: boolean;
+    lastPayment: 'failed' | 'unconfirmed' | null;
 };
 
 type AidantData = {
@@ -445,7 +445,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
             );
             setData({ ...hydratedData, draft_token: null, pending_form_id: pfid ?? null });
             // A renewal starts with a review of last year's answers.
-            setStep(renewal && !renewal.paymentFailed ? 0 : 5);
+            setStep(renewal && !renewal.lastPayment ? 0 : 5);
 
             if (prefillData.coupon_code && !(prefillData.coupon_discount_cents && prefillData.coupon_discount_cents > 0)) {
                 checkCoupon(prefillData.coupon_code);
@@ -854,7 +854,14 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
 
     return (
         <form onSubmit={handleSubmit}>
-            {renewal?.paymentFailed && (
+            {renewal?.lastPayment === 'unconfirmed' && (
+                <p role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    Nous n'avons pas reçu la confirmation de votre paiement. Si vous l'avez validé, patientez quelques
+                    minutes puis rechargez cette page avant de réessayer. Sinon, vos réponses sont conservées : vous
+                    pouvez réessayer ci-dessous.
+                </p>
+            )}
+            {renewal?.lastPayment === 'failed' && (
                 <p role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                     Le paiement n'a pas abouti et votre adhésion n'est pas encore renouvelée. Vos réponses sont
                     conservées : vous pouvez réessayer ci-dessous.

@@ -2,7 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import PublicSiteHeader from '@/components/public-site-header';
 
 type PageProps =
-    | { status: 'invalid' }
+    | { status: 'invalid' | 'payment_unconfirmed' }
     | {
           status: 'renewed';
           year: number;
@@ -12,6 +12,7 @@ type PageProps =
 
 export default function RenewalStatusPage(props: PageProps) {
     const isRenewed = props.status === 'renewed';
+    const isUnconfirmed = props.status === 'payment_unconfirmed';
 
     return (
         <>
@@ -19,7 +20,7 @@ export default function RenewalStatusPage(props: PageProps) {
                 title={
                     isRenewed
                         ? `Adhésion ${props.year} – SNA`
-                        : 'Lien de renouvellement – SNA'
+                        : 'Renouvellement – SNA'
                 }
             />
             <PublicSiteHeader />
@@ -29,13 +30,17 @@ export default function RenewalStatusPage(props: PageProps) {
                     <h1 className="text-2xl font-bold text-sna-teal-dark">
                         {isRenewed
                             ? `${props.memberName}, votre adhésion ${props.year} est active`
-                            : "Ce lien de renouvellement n'est plus valable"}
+                            : isUnconfirmed
+                              ? "Votre paiement n'est pas confirmé"
+                              : "Ce lien de renouvellement n'est plus valable"}
                     </h1>
 
                     <p className="text-gray-500">
                         {isRenewed
                             ? `Vous êtes membre du Syndicat National des Aidants pour l'année ${props.year}. Vous n'avez rien d'autre à faire, merci de votre soutien !`
-                            : "Il a expiré ou l'adresse est incomplète. Ouvrez de nouveau le lien depuis l'email reçu, ou contactez-nous pour en obtenir un autre."}
+                            : isUnconfirmed
+                              ? 'Ouvrez de nouveau le lien de renouvellement reçu par email : il vous indiquera où en est votre adhésion, et vous pourrez réessayer si besoin.'
+                              : "Il a expiré ou l'adresse est incomplète. Ouvrez de nouveau le lien depuis l'email reçu, ou contactez-nous pour en obtenir un autre."}
                     </p>
 
                     {isRenewed && props.donationFailed && (

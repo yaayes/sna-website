@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Actions\RefreshPaymentStatus;
 use App\Actions\SyncAdhesionFormPaymentStatus;
+use App\Http\Controllers\Forms\RenewalController;
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\FormSubmission;
@@ -36,25 +38,7 @@ class PaymentController extends Controller
 
         $payment = Payment::where('hosted_checkout_id', $hostedCheckoutId)->firstOrFail();
 
-        // Only query CAWL if we don't already have a final status (idempotence).
-        if ($payment->status === 'pending') {
-            $result = $this->cawlPaymentService->getHostedCheckoutStatus($hostedCheckoutId);
-
-            $payment->update([
-                'status' => $this->mapStatus($result['status'] ?? ''),
-                'cawl_payment_id' => $result['cawl_payment_id'],
-                'status_code' => $result['status_code'],
-                'raw_response' => $result['raw'],
-            ]);
-
-            // PENDING_CAPTURE means the authorisation succeeded but the funds have not yet
-            // been transferred. We must explicitly request capture to collect the money.
-            if (strtoupper($result['status'] ?? '') === 'PENDING_CAPTURE' && $result['cawl_payment_id']) {
-                $this->cawlPaymentService->capturePayment($result['cawl_payment_id'], $payment->amount_cents);
-            }
-
-            $payment->refresh();
-        }
+        app(RefreshPaymentStatus::class)($payment);
 
         $submission = $payment->formSubmission()->with('formable')->first();
 
@@ -75,9 +59,7 @@ class PaymentController extends Controller
         $formType = $submission?->type;
 
         if ($form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL) {
-            session()->flash('renewal_payment_failed', true);
-
-            return redirect()->to($form->member->renewalUrl($form->membershipYear()));
+            return $this->returnToRenewal($form);
         }
 
         if ($form && $formType) {
@@ -98,6 +80,22 @@ class PaymentController extends Controller
         }
 
         return Inertia::location(route('forms.adhesion.page'));
+    }
+
+    /**
+     * The personal link gives access to the member's answers, so it is only handed back to the
+     * browser that started the payment. The checkout id in the URL is not enough.
+     */
+    private function returnToRenewal(AidantAdhesionForm $form): InertiaResponse|RedirectResponse
+    {
+        if (session(RenewalController::PAYMENT_FORM_SESSION_KEY) === $form->id) {
+            return redirect()->to($form->member->renewalUrl($form->membershipYear()));
+        }
+
+        return Inertia::render('forms/renewal-status', [
+            'seo' => ['robots' => 'noindex, nofollow'],
+            'status' => 'payment_unconfirmed',
+        ]);
     }
 
     /**
@@ -125,7 +123,7 @@ class PaymentController extends Controller
         $paymentId = $payment->getId();
         $statusCode = $payment->getStatusOutput()?->getStatusCode();
         $rawStatus = $payment->getStatus() ?? '';
-        $status = $this->mapStatus($rawStatus);
+        $status = Payment::statusFromCawl($rawStatus);
 
         // Update by cawl_payment_id or hosted_checkout_id from the merchant reference.
         $record = Payment::where('cawl_payment_id', $paymentId)
@@ -171,18 +169,6 @@ class PaymentController extends Controller
         if ($payment->isSuccessful() || $isCompletedAdhesion) {
             (new NotifyOnFormSubmissionCreated)($submission);
         }
-    }
-
-    private function mapStatus(string $cawlStatus): string
-    {
-        return match (strtoupper($cawlStatus)) {
-            'CAPTURED', 'PAID' => 'captured',
-            'REJECTED' => 'rejected',
-            'CANCELLED' => 'cancelled',
-            'AUTHORIZATION_REQUESTED', 'PENDING_CAPTURE', 'CAPTURE_REQUESTED' => 'authorized',
-            'CREATED', 'REDIRECTED' => 'pending',
-            default => 'pending',
-        };
     }
 
     private function buildPrefillData(string $formType, mixed $form): ?array

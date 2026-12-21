@@ -27,6 +27,12 @@ trait HandlesAdhesionSubmissions
         $aides = $validated['aides'] ?? [];
         $primaryAide = $aides[0] ?? [];
 
+        // The page only edits these on the person cared for. The form's own value may be an older
+        // pre-filled answer, so it must not win, even over an answer that was cleared.
+        $careAnswer = fn (string $key): mixed => array_key_exists($key, $primaryAide)
+            ? $primaryAide[$key]
+            : ($validated[$key] ?? null);
+
         $attributes = array_merge($validated, [
             'aidants' => $aidants,
             'aides' => $aides,
@@ -47,13 +53,13 @@ trait HandlesAdhesionSubmissions
             'type_situation' => $validated['type_situation'] ?? ($primaryAide['type_situation'] ?? []),
             'type_situation_autre_precisions' => $validated['type_situation_autre_precisions'] ?? ($primaryAide['type_situation_autre_precisions'] ?? null),
             'reconnaissance_administrative' => $validated['reconnaissance_administrative'] ?? ($primaryAide['reconnaissance_administrative'] ?? null),
-            'aide_genre' => $validated['aide_genre'] ?? ($primaryAide['aide_genre'] ?? null),
-            'scolarisation' => $validated['scolarisation'] ?? ($primaryAide['scolarisation'] ?? null),
-            'scolarisation_autre_precisions' => $validated['scolarisation_autre_precisions'] ?? ($primaryAide['scolarisation_autre_precisions'] ?? null),
-            'situation_adulte' => $validated['situation_adulte'] ?? ($primaryAide['situation_adulte'] ?? null),
-            'situation_adulte_autre_precisions' => $validated['situation_adulte_autre_precisions'] ?? ($primaryAide['situation_adulte_autre_precisions'] ?? null),
-            'lieu_habitation' => $validated['lieu_habitation'] ?? ($primaryAide['lieu_habitation'] ?? null),
-            'lieu_habitation_autre_precisions' => $validated['lieu_habitation_autre_precisions'] ?? ($primaryAide['lieu_habitation_autre_precisions'] ?? null),
+            'aide_genre' => $careAnswer('aide_genre'),
+            'scolarisation' => $careAnswer('scolarisation'),
+            'scolarisation_autre_precisions' => $careAnswer('scolarisation_autre_precisions'),
+            'situation_adulte' => $careAnswer('situation_adulte'),
+            'situation_adulte_autre_precisions' => $careAnswer('situation_adulte_autre_precisions'),
+            'lieu_habitation' => $careAnswer('lieu_habitation'),
+            'lieu_habitation_autre_precisions' => $careAnswer('lieu_habitation_autre_precisions'),
         ]);
 
         unset($attributes['don_amount'], $attributes['pending_form_id']);

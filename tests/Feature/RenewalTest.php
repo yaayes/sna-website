@@ -6,6 +6,7 @@ use App\Actions\SyncAdhesionMembership;
 use App\Models\AidantAdhesionForm;
 use App\Models\AppSetting;
 use App\Models\Coupon;
+use App\Models\FormAccessToken;
 use App\Models\FormSubmission;
 use App\Models\Member;
 use App\Models\Membership;
@@ -17,6 +18,7 @@ use App\Services\CawlPaymentService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
 use Tests\TestCase;
@@ -57,7 +59,7 @@ class RenewalTest extends TestCase
                 ->component('forms/adhesion')
                 ->where('renewal.year', 2027)
                 ->where('renewal.memberName', 'Marie')
-                ->where('renewal.paymentFailed', false)
+                ->where('renewal.lastPayment', null)
                 ->where('membershipFeeCents', 2000)
                 ->where('prefillData.aidants.0.email', 'marie@exemple.fr')
                 ->where('prefillData.aidants.0.departement', '75')
@@ -121,6 +123,7 @@ class RenewalTest extends TestCase
 
         $response = $this->get($this->member->renewalUrl(2027))->assertDontSee('googletagmanager.com')->assertSee('noindex', false);
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $response->assertHeader('Referrer-Policy', 'no-referrer');
     }
 
     // ─── Payment ────────────────────────────────────────────────────────────────
@@ -165,7 +168,7 @@ class RenewalTest extends TestCase
 
         $this->get($url)->assertInertia(fn ($page) => $page
             ->component('forms/adhesion')
-            ->where('renewal.paymentFailed', true)
+            ->where('renewal.lastPayment', 'failed')
             ->where('prefillData.don_amount', '10.00')
             ->where('prefillData.consents_rgpd', true)
             ->where('prefillData.aidants.0.departement', '69'));
@@ -200,6 +203,103 @@ class RenewalTest extends TestCase
 
         $this->get($url)->assertInertia(fn ($page) => $page->where('status', 'renewed')->where('donationFailed', true));
         $this->assertTrue($this->member->hasMembershipFor(2027));
+    }
+
+    public function test_free_renewal_is_confirmed_even_if_the_donation_is_abandoned(): void
+    {
+        $admin = User::factory()->admin()->create();
+        Coupon::factory()->forRenewal()->create(['code' => 'OFFERT', 'discount_cents' => 2000]);
+        $this->mockCawl(500, 'IN_PROGRESS');
+
+        $this->post($this->member->renewalUrl(2027), $this->payload(['coupon_code' => 'OFFERT', 'don_amount' => '5']));
+
+        Notification::assertSentOnDemand(
+            FormSubmissionConfirmationNotification::class,
+            fn (FormSubmissionConfirmationNotification $notification): bool => $notification->toMail(new \stdClass)->viewData['paymentInfo'] === null,
+        );
+        Notification::assertSentTo(
+            $admin,
+            fn (FormSubmissionAdminNotification $notification): bool => $notification->toMail($admin)->viewData['paymentInfo'] === null,
+        );
+    }
+
+    public function test_reopening_an_old_failed_payment_does_not_mention_a_donation(): void
+    {
+        $this->mockCawl(2000, 'CANCELLED', 'CAPTURED');
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment();
+        $this->post($url, $this->payload());
+        $this->returnFromPayment();
+
+        $this->returnFromPayment(Payment::oldest('id')->first())->assertRedirect($url);
+        $this->get($url)->assertInertia(fn ($page) => $page->where('status', 'renewed')->where('donationFailed', false));
+    }
+
+    public function test_return_url_does_not_give_the_personal_link_to_another_browser(): void
+    {
+        $this->mockCawl(2000, 'CANCELLED');
+        $this->post($this->member->renewalUrl(2027), $this->payload());
+        $this->flushSession();
+
+        $this->returnFromPayment()->assertOk()
+            ->assertInertia(fn ($page) => $page->component('forms/renewal-status')->where('status', 'payment_unconfirmed'))
+            ->assertDontSee('signature=')
+            ->assertDontSee('Dupont');
+    }
+
+    public function test_unfinished_payment_is_not_reported_as_failed_and_can_be_retried(): void
+    {
+        $this->mockCawl(2000, 'REDIRECTED');
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment()->assertRedirect($url);
+        $this->get($url)->assertInertia(fn ($page) => $page->where('renewal.lastPayment', 'unconfirmed'));
+
+        $this->post($url, $this->payload())->assertRedirect('https://payment.example/checkout');
+        $this->assertSame(2, Payment::count());
+    }
+
+    public function test_cancelled_checkout_is_reported_as_failed(): void
+    {
+        $this->mockCawl(2000, 'CANCELLED_BY_CONSUMER');
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment();
+
+        $this->get($url)->assertInertia(fn ($page) => $page->where('renewal.lastPayment', 'failed'));
+    }
+
+    public function test_retry_after_a_payment_that_went_through_does_not_charge_twice(): void
+    {
+        $this->mockCawl(2000, 'REDIRECTED', 'CAPTURED');
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment();
+        $this->post($url, $this->payload())->assertRedirect($url);
+
+        $this->assertSame(1, Payment::count());
+        $this->assertTrue($this->member->hasMembershipFor(2027));
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+    }
+
+    public function test_page_still_works_when_cawl_no_longer_knows_the_checkout(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->twice()->andReturnUsing(fn (): array => [
+                'hosted_checkout_id' => fake()->uuid(), 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new \RuntimeException('Not found'));
+        });
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->get($url)->assertOk();
+        $this->post($url, $this->payload())->assertRedirect('https://payment.example/checkout');
     }
 
     // ─── Rules ──────────────────────────────────────────────────────────────────
@@ -266,6 +366,50 @@ class RenewalTest extends TestCase
                 ->where('entries.data.1.renewal_year', null));
     }
 
+    public function test_edited_and_cleared_answers_replace_last_years_everywhere(): void
+    {
+        $this->mockCawl(2000, 'CAPTURED');
+        $this->member->latestAdhesionForm()->update(['scolarisation' => 'ecole_primaire', 'lieu_habitation' => 'domicile']);
+
+        $this->post($this->member->renewalUrl(2027), $this->payload([
+            'scolarisation' => 'ecole_primaire',
+            'lieu_habitation' => 'domicile',
+            'aides' => [['aide_genre' => 'homme', 'aidant_type' => 'parent_handicap', 'scolarisation' => 'college', 'lieu_habitation' => '']],
+        ]));
+
+        $renewal = $this->renewals()->sole();
+        $this->assertSame('college', $renewal->scolarisation);
+        $this->assertNull($renewal->lieu_habitation);
+    }
+
+    public function test_validation_errors_go_back_to_the_personal_link(): void
+    {
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload(['consents_rgpd' => false]))
+            ->assertSessionHasErrors('consents_rgpd')
+            ->assertRedirect($url);
+    }
+
+    public function test_renewal_is_listed_with_an_adhesion_typed_with_capitals(): void
+    {
+        Coupon::factory()->forRenewal()->create(['code' => 'OFFERT', 'discount_cents' => 2000]);
+        FormSubmission::factory()->create([
+            'email' => 'Marie@Exemple.fr',
+            'type' => 'adhesion',
+            'formable_type' => AidantAdhesionForm::class,
+            'formable_id' => $this->member->latestAdhesionForm()->id,
+        ]);
+        $this->post($this->member->renewalUrl(2027), $this->payload(['coupon_code' => 'OFFERT']));
+
+        foreach (['marie@exemple.fr', 'Marie@Exemple.fr'] as $email) {
+            $token = FormAccessToken::create(['email' => $email, 'token' => Str::random(64), 'expires_at' => now()->addHour()]);
+
+            $this->get(route('forms.access.show', $token->token))
+                ->assertInertia(fn ($page) => $page->has('submissions', 2));
+        }
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────────
 
     /**
@@ -287,9 +431,12 @@ class RenewalTest extends TestCase
         return AidantAdhesionForm::query()->where('kind', AidantAdhesionForm::KIND_RENEWAL);
     }
 
-    private function mockCawl(int $expectedCents, string $status): void
+    /**
+     * Each check of a payment gets the next status, and the last one is repeated.
+     */
+    private function mockCawl(int $expectedCents, string ...$statuses): void
     {
-        $this->mock(CawlPaymentService::class, function (MockInterface $mock) use ($expectedCents, $status): void {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock) use ($expectedCents, $statuses): void {
             $mock->shouldReceive('createHostedCheckout')
                 ->withArgs(fn (int $cents): bool => $cents === $expectedCents)
                 ->andReturnUsing(fn (): array => [
@@ -297,18 +444,20 @@ class RenewalTest extends TestCase
                     'redirect_url' => 'https://payment.example/checkout',
                     'returnmac' => 'mac',
                 ]);
-            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn([
+            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn(...array_map(fn (string $status): array => [
                 'status' => $status,
                 'status_code' => 0,
                 'cawl_payment_id' => '9000030_1',
                 'raw' => [],
-            ]);
+            ], $statuses));
         });
     }
 
-    private function returnFromPayment(): TestResponse
+    private function returnFromPayment(?Payment $payment = null): TestResponse
     {
-        return $this->get('/payment/return?hostedCheckoutId='.Payment::latest('id')->first()->hosted_checkout_id);
+        $payment ??= Payment::latest('id')->first();
+
+        return $this->get('/payment/return?hostedCheckoutId='.$payment->hosted_checkout_id);
     }
 
     /**
