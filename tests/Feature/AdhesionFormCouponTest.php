@@ -7,7 +7,6 @@ use App\Models\Coupon;
 use App\Models\FormSubmission;
 use App\Models\Payment;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class AdhesionFormCouponTest extends TestCase
@@ -40,7 +39,7 @@ class AdhesionFormCouponTest extends TestCase
 
     public function test_coupon_discount_is_applied_server_side_and_stored(): void
     {
-        Http::fake();
+        $this->fakeCawlHostedCheckout();
 
         $coupon = Coupon::factory()->create([
             'code' => 'FREE2026',
@@ -64,7 +63,7 @@ class AdhesionFormCouponTest extends TestCase
 
     public function test_invalid_coupon_is_ignored(): void
     {
-        Http::fake();
+        $this->fakeCawlHostedCheckout();
 
         $payload = $this->validFormPayload(['coupon_code' => 'NOTEXIST']);
 
@@ -77,7 +76,7 @@ class AdhesionFormCouponTest extends TestCase
 
     public function test_zero_donation_is_stored_as_null(): void
     {
-        Http::fake();
+        $this->fakeCawlHostedCheckout();
 
         $this->post(route('forms.adhesion.store'), $this->validFormPayload(['don_amount' => '0']));
 
@@ -89,7 +88,7 @@ class AdhesionFormCouponTest extends TestCase
 
     public function test_draft_token_conflict_does_not_occur_on_payment_retry(): void
     {
-        Http::fake();
+        $this->fakeCawlHostedCheckout();
 
         // Simulate first submission: user completed the form, was sent to payment,
         // then cancelled. The form is already "completed" but payment not captured.
@@ -159,7 +158,7 @@ class AdhesionFormCouponTest extends TestCase
 
     public function test_retry_with_pending_form_id_reuses_existing_record(): void
     {
-        Http::fake();
+        $this->fakeCawlHostedCheckout();
 
         // Create initial record
         $form = AidantAdhesionForm::create([
@@ -200,7 +199,7 @@ class AdhesionFormCouponTest extends TestCase
 
     public function test_retry_with_empty_donation_clears_previous_donation_on_reused_form(): void
     {
-        Http::fake();
+        $this->fakeCawlHostedCheckout();
 
         $form = AidantAdhesionForm::create([
             'ref' => 'TEST-RETRY-002',
@@ -365,7 +364,7 @@ class AdhesionFormCouponTest extends TestCase
 
     public function test_draft_is_marked_completed_on_final_submit(): void
     {
-        Http::fake();
+        $this->fakeCawlHostedCheckout();
 
         // Create a draft
         $createResponse = $this->postJson(route('forms.adhesion.draft.save'), [

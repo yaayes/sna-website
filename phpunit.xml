@@ -23,6 +23,14 @@
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
+        <env name="CAWL_API_KEY" value=""/>
+        <env name="CAWL_API_SECRET" value=""/>
+        <env name="CAWL_MERCHANT_ID" value=""/>
+        <env name="CAWL_ENV" value="test"/>
+        <env name="CAWL_MEMBERSHIP_FEE_CENTS" value="2000"/>
+        <env name="CAWL_PARTENAIRE_FEE_CENTS" value="10000"/>
+        <env name="CAWL_WEBHOOK_KEY" value=""/>
+        <env name="CAWL_WEBHOOK_SECRET" value=""/>
         <env name="DB_DATABASE" value="testing"/>
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
