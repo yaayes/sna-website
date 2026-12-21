@@ -29,6 +29,7 @@ class SyncAdhesionFormPaymentStatus
             }
 
             (new SyncAdhesionMembership)($form);
+            $form->coupon?->syncUsesCount();
         }
 
         return $status;

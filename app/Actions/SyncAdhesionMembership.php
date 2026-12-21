@@ -11,7 +11,7 @@ class SyncAdhesionMembership
 {
     /**
      * Link a completed adhesion form to its member and recompute that member's membership
-     * for the calendar year the form was submitted in. Safe to call repeatedly.
+     * for the calendar year the form counts for. Safe to call repeatedly.
      */
     public function __invoke(AidantAdhesionForm $form): ?Membership
     {
@@ -23,7 +23,7 @@ class SyncAdhesionMembership
                 $form->member()->associate($identifiedMember)->save();
 
                 if ($previousMember !== null) {
-                    $this->syncYear($previousMember, $form->created_at->year);
+                    $this->syncYear($previousMember, $form->membershipYear());
                 }
             }
         }
@@ -34,7 +34,7 @@ class SyncAdhesionMembership
             return null;
         }
 
-        return $this->syncYear($member, $form->created_at->year);
+        return $this->syncYear($member, $form->membershipYear());
     }
 
     /**
@@ -47,7 +47,7 @@ class SyncAdhesionMembership
         /** @var Collection<int, AidantAdhesionForm> $forms */
         $forms = $member->adhesionForms()
             ->where('status', AidantAdhesionForm::STATUS_COMPLETED)
-            ->whereYear('created_at', $year)
+            ->forMembershipYear($year)
             ->with('submission.payments')
             ->orderBy('created_at')
             ->orderBy('id')

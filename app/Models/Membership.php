@@ -82,7 +82,7 @@ class Membership extends Model
     }
 
     /**
-     * Money actually captured on completed adhesion forms, by the calendar year of the form.
+     * Money actually captured on completed adhesion forms, by the membership year of the form.
      * Unlike amount_paid_cents, it includes a member's other forms and leaves out authorisations.
      *
      * @return Collection<int, int|string>
@@ -95,7 +95,7 @@ class Membership extends Model
             ->where('form_submissions.formable_type', AidantAdhesionForm::class)
             ->where('aidant_adhesion_forms.status', AidantAdhesionForm::STATUS_COMPLETED)
             ->where('payments.status', 'captured')
-            ->selectRaw('extract(year from aidant_adhesion_forms.created_at)::int as year, sum(payments.amount_cents) as collected_cents')
+            ->selectRaw('coalesce(aidant_adhesion_forms.membership_year, extract(year from aidant_adhesion_forms.created_at))::int as year, sum(payments.amount_cents) as collected_cents')
             ->groupBy('year')
             ->pluck('collected_cents', 'year');
     }

@@ -5,6 +5,8 @@ namespace App\Models;
 use Database\Factories\CouponFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class Coupon extends Model
 {
@@ -38,6 +40,28 @@ class Coupon extends Model
             'is_active' => 'boolean',
             'is_default' => 'boolean',
         ];
+    }
+
+    public function adhesionForms(): HasMany
+    {
+        return $this->hasMany(AidantAdhesionForm::class);
+    }
+
+    /**
+     * Recompute the number of uses from the completed adhesions, so that unpaid ones never count.
+     * Safe to call repeatedly: the lock makes simultaneous payments count one after the other.
+     */
+    public function syncUsesCount(): void
+    {
+        DB::transaction(function (): void {
+            $coupon = self::query()->lockForUpdate()->find($this->id);
+
+            $coupon?->update([
+                'uses_count' => $coupon->adhesionForms()
+                    ->where('status', AidantAdhesionForm::STATUS_COMPLETED)
+                    ->count(),
+            ]);
+        });
     }
 
     /**

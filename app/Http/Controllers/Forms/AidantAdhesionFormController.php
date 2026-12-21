@@ -179,6 +179,7 @@ class AidantAdhesionFormController extends Controller
             'lieu_habitation' => $validated['lieu_habitation'] ?? ($primaryAide['lieu_habitation'] ?? null),
             'lieu_habitation_autre_precisions' => $validated['lieu_habitation_autre_precisions'] ?? ($primaryAide['lieu_habitation_autre_precisions'] ?? null),
             'don_amount_cents' => $donAmountCents,
+            'coupon_id' => $coupon?->id,
             'coupon_code' => $couponCode,
             'coupon_discount_cents' => $couponDiscountCents > 0 ? $couponDiscountCents : null,
         ]);
@@ -203,7 +204,7 @@ class AidantAdhesionFormController extends Controller
             ? AidantAdhesionForm::STATUS_PENDING_PAYMENT
             : AidantAdhesionForm::STATUS_COMPLETED;
 
-        return DB::transaction(function () use ($payload, $reusableForm, $coupon, $totalCents, $status) {
+        return DB::transaction(function () use ($payload, $reusableForm, $totalCents, $status) {
             if ($reusableForm) {
                 $form = $reusableForm;
                 $submission = $form->submission;
@@ -212,8 +213,7 @@ class AidantAdhesionFormController extends Controller
                 $isCaptured = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
 
                 if (! $isCaptured) {
-                    $isFirstSubmission = $form->status === AidantAdhesionForm::STATUS_DRAFT;
-                    $previousCouponCode = $form->coupon_code;
+                    $previousCoupon = $form->coupon;
 
                     $form->update(array_merge($payload, [
                         'status' => $status,
@@ -221,11 +221,8 @@ class AidantAdhesionFormController extends Controller
                     ]));
                     $form->refresh();
 
-                    // Count a coupon use when a draft is submitted for the first time, or when a
-                    // payment retry switches to another coupon; a plain retry is not a new use.
-                    if ($coupon && ($isFirstSubmission || $previousCouponCode !== $coupon->code)) {
-                        $coupon->increment('uses_count');
-                    }
+                    // A payment retry may switch to another coupon: give the previous one its use back.
+                    $previousCoupon?->syncUsesCount();
 
                     if (! $submission) {
                         $submission = FormSubmission::create([
@@ -247,10 +244,6 @@ class AidantAdhesionFormController extends Controller
                 'status' => $status,
                 'draft_completed_at' => now(),
             ]));
-
-            if ($coupon) {
-                $coupon->increment('uses_count');
-            }
 
             $submission = FormSubmission::create([
                 'email' => $form->email,
@@ -299,6 +292,7 @@ class AidantAdhesionFormController extends Controller
     {
         // Free adhesions, and adhesions whose fee is covered by a coupon, count straight away.
         (new SyncAdhesionMembership)($form);
+        $form->coupon?->syncUsesCount();
 
         if ($totalCents > 0) {
             $merchantReference = 'ADH-'.strtoupper(Str::random(10));
