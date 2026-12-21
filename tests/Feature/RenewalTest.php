@@ -237,6 +237,51 @@ class RenewalTest extends TestCase
         $this->get($url)->assertInertia(fn ($page) => $page->where('status', 'renewed')->where('donationFailed', false));
     }
 
+    public function test_fee_cancelled_before_a_free_renewal_is_not_reported_as_a_donation(): void
+    {
+        Coupon::factory()->forRenewal()->create(['code' => 'OFFERT', 'discount_cents' => 2000]);
+        $this->mockCawl(2000, 'CANCELLED');
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment();
+        $this->post($url, $this->payload(['coupon_code' => 'OFFERT']));
+
+        $this->get($url)->assertInertia(fn ($page) => $page->where('status', 'renewed')->where('donationFailed', false));
+    }
+
+    public function test_failed_capture_does_not_renew_and_is_tried_again_without_a_second_payment(): void
+    {
+        $captureWorks = false;
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock) use (&$captureWorks): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn([
+                'status' => 'PENDING_CAPTURE', 'status_code' => 5, 'cawl_payment_id' => '9000030_1', 'raw' => [],
+            ]);
+            $mock->shouldReceive('capturePayment')->with('9000030_1', 2000)->andReturnUsing(function () use (&$captureWorks): void {
+                throw_unless($captureWorks, new \RuntimeException('Capture failed'));
+            });
+        });
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment()->assertRedirect($url);
+        $this->get($url)->assertInertia(fn ($page) => $page->where('renewal.lastPayment', 'awaiting_capture'));
+        $this->post($url, $this->payload())->assertRedirect($url);
+
+        $this->assertSame(1, Payment::count());
+        $this->assertFalse($this->member->hasMembershipFor(2027));
+        Notification::assertNothingSent();
+
+        $captureWorks = true;
+        $this->get($url)->assertInertia(fn ($page) => $page->where('status', 'renewed'));
+
+        $this->assertTrue($this->member->hasMembershipFor(2027));
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+    }
+
     public function test_return_url_does_not_give_the_personal_link_to_another_browser(): void
     {
         $this->mockCawl(2000, 'CANCELLED');

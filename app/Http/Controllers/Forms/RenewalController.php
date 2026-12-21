@@ -48,7 +48,8 @@ class RenewalController extends Controller
             ]);
         }
 
-        $lastPayment = $renewingMember->pendingRenewal($year)?->submission?->payments()->latest('id')->first();
+        $payments = $renewingMember->pendingRenewal($year)?->submission?->payments();
+        $lastPayment = $payments?->clone()->latest('id')->first();
 
         return $this->personalPage($request, 'forms/adhesion', [
             'membershipFeeCents' => config('cawl.membership_fee_cents'),
@@ -59,6 +60,7 @@ class RenewalController extends Controller
                 'submitUrl' => $request->getRequestUri(),
                 'lastPayment' => match (true) {
                     $lastPayment === null => null,
+                    $payments->clone()->awaitingCapture()->exists() => 'awaiting_capture',
                     $lastPayment->isFailed() => 'failed',
                     default => 'unconfirmed',
                 },
@@ -87,7 +89,12 @@ class RenewalController extends Controller
         ]);
 
         // A payment made in the meantime must complete the renewal, not be asked for twice.
-        $this->refreshPendingPayments(Member::findOrFail($member), $year);
+        $renewingMember = Member::findOrFail($member);
+        $this->refreshPendingPayments($renewingMember, $year);
+
+        if ($renewingMember->pendingRenewal($year)?->submission?->payments()->awaitingCapture()->exists()) {
+            return redirect()->to($request->getRequestUri());
+        }
 
         [$submission, $checkoutUrl] = DB::transaction(function () use ($member, $year, $attributes, $feeDueCents, $donationCents): array {
             // Submitting twice at the same time must not create two renewals.
@@ -152,6 +159,7 @@ class RenewalController extends Controller
             } catch (Throwable $exception) {
                 // CAWL forgets old checkouts, which must not prevent the member from renewing.
                 report($exception);
+                $payment->refresh();
             }
 
             if ($payment->isSuccessful()) {
@@ -175,7 +183,8 @@ class RenewalController extends Controller
 
         $payments = $renewal?->submission?->payments()->get() ?? collect();
 
-        return $payments->isNotEmpty() && $payments->every(fn (Payment $payment): bool => $payment->isFailed());
+        // A failed payment may also be the fee, cancelled before a coupon covered it.
+        return $renewal?->don_amount_cents > 0 && $payments->isNotEmpty() && $payments->every(fn (Payment $payment): bool => $payment->isFailed());
     }
 
     /**

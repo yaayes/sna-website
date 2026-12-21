@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 use OnlinePayments\Sdk\Webhooks\SignatureValidationException;
+use Throwable;
 
 class PaymentController extends Controller
 {
@@ -38,9 +39,15 @@ class PaymentController extends Controller
 
         $payment = Payment::where('hosted_checkout_id', $hostedCheckoutId)->firstOrFail();
 
-        app(RefreshPaymentStatus::class)($payment);
-
         $submission = $payment->formSubmission()->with('formable')->first();
+
+        try {
+            app(RefreshPaymentStatus::class)($payment);
+        } catch (Throwable $exception) {
+            // The renewal page explains where the payment stands. The other forms have no such page.
+            throw_unless($this->isRenewal($submission?->formable), $exception);
+            report($exception);
+        }
 
         if ($submission) {
             (new SyncAdhesionFormPaymentStatus)($submission);
@@ -58,7 +65,7 @@ class PaymentController extends Controller
         $form = $submission?->formable;
         $formType = $submission?->type;
 
-        if ($form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL) {
+        if ($this->isRenewal($form)) {
             return $this->returnToRenewal($form);
         }
 
@@ -80,6 +87,11 @@ class PaymentController extends Controller
         }
 
         return Inertia::location(route('forms.adhesion.page'));
+    }
+
+    private function isRenewal(mixed $form): bool
+    {
+        return $form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL;
     }
 
     /**
@@ -123,7 +135,6 @@ class PaymentController extends Controller
         $paymentId = $payment->getId();
         $statusCode = $payment->getStatusOutput()?->getStatusCode();
         $rawStatus = $payment->getStatus() ?? '';
-        $status = Payment::statusFromCawl($rawStatus);
 
         // Update by cawl_payment_id or hosted_checkout_id from the merchant reference.
         $record = Payment::where('cawl_payment_id', $paymentId)
@@ -131,18 +142,8 @@ class PaymentController extends Controller
             ->first();
 
         if ($record && $record->status !== 'captured') {
-            $record->update([
-                'status' => $status,
-                'cawl_payment_id' => $paymentId,
-                'status_code' => $statusCode,
-            ]);
-
-            // PENDING_CAPTURE means the authorisation succeeded but capture was not yet
-            // triggered (e.g. the customer never reached the returnUrl). Capture now so
-            // the merchant can retrieve the funds.
-            if (strtoupper($rawStatus) === 'PENDING_CAPTURE' && $paymentId) {
-                $this->cawlPaymentService->capturePayment($paymentId, $record->amount_cents);
-            }
+            // The customer may never reach the return page, so the capture is also done here.
+            app(RefreshPaymentStatus::class)->record($record, $rawStatus, $paymentId, $statusCode);
 
             $submission = $record->formSubmission()->with('formable')->first();
 

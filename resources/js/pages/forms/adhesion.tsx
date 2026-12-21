@@ -17,7 +17,7 @@ type Renewal = {
     year: number;
     memberName: string;
     submitUrl: string;
-    lastPayment: 'failed' | 'unconfirmed' | null;
+    lastPayment: 'failed' | 'unconfirmed' | 'awaiting_capture' | null;
 };
 
 type AidantData = {
@@ -854,6 +854,12 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
 
     return (
         <form onSubmit={handleSubmit}>
+            {renewal?.lastPayment === 'awaiting_capture' && (
+                <p role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    Votre paiement est autorisé, mais il n'est pas encore encaissé. Vous n'avez pas à payer de nouveau :
+                    rechargez cette page dans quelques minutes. Si ce message persiste, contactez-nous.
+                </p>
+            )}
             {renewal?.lastPayment === 'unconfirmed' && (
                 <p role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
                     Nous n'avons pas reçu la confirmation de votre paiement. Si vous l'avez validé, patientez quelques

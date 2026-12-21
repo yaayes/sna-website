@@ -6,6 +6,7 @@ use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Models\Payment;
 use App\Services\CawlPaymentService;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Throwable;
 
 class CaptureAuthorisedPayments extends Command
@@ -27,7 +28,7 @@ class CaptureAuthorisedPayments extends Command
         $chunk = (int) $this->option('chunk');
 
         $query = Payment::query()
-            ->where('status', 'authorized')
+            ->where(fn (Builder $query) => $query->where('status', 'authorized')->orWhere(fn (Builder $query) => $query->awaitingCapture()))
             ->whereNotNull('cawl_payment_id')
             ->orderBy('created_at');
 

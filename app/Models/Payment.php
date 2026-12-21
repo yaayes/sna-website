@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Database\Factories\PaymentFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,6 +12,9 @@ class Payment extends Model
 {
     /** @use HasFactory<PaymentFactory> */
     use HasFactory;
+
+    /** CAWL status codes of the PENDING_CAPTURE status. */
+    private const PENDING_CAPTURE_CODES = [5, 56];
 
     protected $fillable = [
         'form_submission_id',
@@ -46,6 +50,16 @@ class Payment extends Model
     public function isSuccessful(): bool
     {
         return in_array($this->status, ['captured', 'authorized']);
+    }
+
+    /**
+     * Authorised by the customer's bank, but the money could not be collected yet.
+     *
+     * @param  Builder<Payment>  $query
+     */
+    public function scopeAwaitingCapture(Builder $query): void
+    {
+        $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES);
     }
 
     public function isFailed(): bool
