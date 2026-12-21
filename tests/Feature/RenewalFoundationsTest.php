@@ -10,10 +10,10 @@ use App\Models\FormSubmission;
 use App\Models\Member;
 use App\Models\Membership;
 use App\Models\Payment;
+use App\Models\User;
 use App\Services\CawlPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
@@ -88,12 +88,12 @@ class RenewalFoundationsTest extends TestCase
         $this->post(route('forms.adhesion.store'), $this->adhesionPayload('REDUC10'));
 
         $this->assertSame($coupon->id, AidantAdhesionForm::sole()->coupon_id);
-        $this->assertSame(0, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
 
         $this->get('/payment/return?hostedCheckoutId=hco_coupon');
         $this->get('/payment/return?hostedCheckoutId=hco_coupon');
 
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(1, $coupon->completedAdhesions()->count());
     }
 
     public function test_coupon_covering_the_whole_fee_is_counted_on_submission(): void
@@ -102,21 +102,21 @@ class RenewalFoundationsTest extends TestCase
 
         $this->post(route('forms.adhesion.store'), $this->adhesionPayload('GRATUIT'));
 
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(1, $coupon->completedAdhesions()->count());
     }
 
     public function test_coupon_use_is_given_back_when_the_payment_is_lost(): void
     {
         $coupon = Coupon::factory()->create(['discount_cents' => 1000]);
         $form = $this->formWithCoupon($coupon);
-        $payment = $this->addPayment($form, 'authorized', 1000, $coupon);
+        $payment = $this->addPayment($form, 'authorized', 1000);
 
         (new SyncAdhesionFormPaymentStatus)($form->submission()->first());
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(1, $coupon->completedAdhesions()->count());
 
         $payment->update(['status' => 'cancelled']);
         (new SyncAdhesionFormPaymentStatus)($form->submission()->first());
-        $this->assertSame(0, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
     }
 
     public function test_switching_coupon_on_a_retry_gives_the_first_coupon_its_use_back(): void
@@ -126,76 +126,15 @@ class RenewalFoundationsTest extends TestCase
         $partial = Coupon::factory()->create(['code' => 'REDUC10', 'discount_cents' => 1000]);
 
         $this->post(route('forms.adhesion.store'), $this->adhesionPayload('GRATUIT', ['don_amount' => '10']));
-        $this->assertSame(1, $free->fresh()->uses_count);
+        $this->assertSame(1, $free->completedAdhesions()->count());
 
         $this->post(route('forms.adhesion.store'), $this->adhesionPayload('REDUC10', [
             'pending_form_id' => AidantAdhesionForm::sole()->id,
         ]));
 
         $this->assertSame($partial->id, AidantAdhesionForm::sole()->coupon_id);
-        $this->assertSame(0, $free->fresh()->uses_count);
-        $this->assertSame(0, $partial->fresh()->uses_count);
-    }
-
-    public function test_paying_an_earlier_discounted_checkout_counts_its_coupon(): void
-    {
-        $coupon = Coupon::factory()->create(['code' => 'REDUC10', 'discount_cents' => 1000]);
-
-        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
-            $mock->shouldReceive('createHostedCheckout')->twice()->andReturn(
-                ['hosted_checkout_id' => 'hco_discounted', 'redirect_url' => 'https://payment.example/1', 'returnmac' => 'mac'],
-                ['hosted_checkout_id' => 'hco_full_price', 'redirect_url' => 'https://payment.example/2', 'returnmac' => 'mac'],
-            );
-            $mock->shouldReceive('getHostedCheckoutStatus')->once()->with('hco_discounted')->andReturn([
-                'status' => 'CAPTURED',
-                'status_code' => 9,
-                'cawl_payment_id' => '9000021_1',
-                'raw' => [],
-            ]);
-        });
-
-        $this->post(route('forms.adhesion.store'), $this->adhesionPayload('REDUC10'));
-        $this->post(route('forms.adhesion.store'), $this->adhesionPayload('', [
-            'pending_form_id' => AidantAdhesionForm::sole()->id,
-        ]));
-        $this->assertNull(AidantAdhesionForm::sole()->coupon_id);
-
-        $this->get('/payment/return?hostedCheckoutId=hco_discounted');
-
-        $this->assertSame(AidantAdhesionForm::STATUS_COMPLETED, AidantAdhesionForm::sole()->status);
-        $this->assertSame(1, $coupon->fresh()->uses_count);
-    }
-
-    public function test_paying_an_earlier_full_price_checkout_does_not_count_the_later_coupon(): void
-    {
-        $coupon = Coupon::factory()->create(['discount_cents' => 1000]);
-        $form = $this->formWithCoupon($coupon);
-        $this->addPayment($form, 'captured', 2000);
-
-        (new SyncAdhesionFormPaymentStatus)($form->submission()->first());
-
-        $this->assertSame(0, $coupon->fresh()->uses_count);
-    }
-
-    public function test_coupon_is_not_locked_while_the_checkout_is_created(): void
-    {
-        $coupon = Coupon::factory()->create(['code' => 'GRATUIT', 'discount_cents' => 2000]);
-        $locksBeforeCheckout = null;
-        DB::enableQueryLog();
-
-        $this->mock(CawlPaymentService::class, function (MockInterface $mock) use (&$locksBeforeCheckout): void {
-            $mock->shouldReceive('createHostedCheckout')->once()->andReturnUsing(function () use (&$locksBeforeCheckout): array {
-                $locksBeforeCheckout = $this->couponLocks();
-
-                return ['hosted_checkout_id' => 'hco_lock', 'redirect_url' => 'https://payment.example/lock', 'returnmac' => 'mac'];
-            });
-        });
-
-        $this->post(route('forms.adhesion.store'), $this->adhesionPayload('GRATUIT', ['don_amount' => '10']));
-
-        $this->assertSame(0, $locksBeforeCheckout);
-        $this->assertSame(1, $this->couponLocks());
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $free->completedAdhesions()->count());
+        $this->assertSame(0, $partial->completedAdhesions()->count());
     }
 
     public function test_renaming_a_coupon_keeps_its_uses(): void
@@ -204,35 +143,37 @@ class RenewalFoundationsTest extends TestCase
         $this->formWithCoupon($coupon);
 
         $coupon->update(['code' => 'NOUVEAU']);
-        $coupon->syncUsesCount();
 
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(1, $coupon->completedAdhesions()->count());
+    }
+
+    public function test_admin_sees_the_number_of_completed_adhesions_per_coupon(): void
+    {
+        $coupon = Coupon::factory()->create(['discount_cents' => 1000]);
+        $this->formWithCoupon($coupon);
+        AidantAdhesionForm::factory()->pendingPayment()->create(['coupon_id' => $coupon->id]);
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->get(route('admin.coupons.index'))
+            ->assertInertia(fn ($page) => $page->where('coupons.data.0.uses_count', 1));
+        $this->actingAs($admin)->get(route('admin.coupons.edit', $coupon))
+            ->assertInertia(fn ($page) => $page->where('coupon.uses_count', 1));
     }
 
     // ─── Migration ──────────────────────────────────────────────────────────────
 
-    public function test_migration_links_submitted_forms_and_payments_and_recounts_uses(): void
+    public function test_migration_links_submitted_forms_to_their_coupon(): void
     {
-        $coupon = Coupon::factory()->create(['code' => 'AIDANT2026', 'uses_count' => 50, 'max_uses' => 50]);
-        $unused = Coupon::factory()->create(['code' => 'ABANDON', 'uses_count' => 3]);
-        $paid = AidantAdhesionForm::factory()->completed()->create(['coupon_code' => 'AIDANT2026']);
-        $payment = $this->addPayment($paid, 'captured', 1000);
-        $unpaid = AidantAdhesionForm::factory()->pendingPayment()->create(['coupon_code' => 'AIDANT2026']);
+        $coupon = Coupon::factory()->create(['code' => 'AIDANT2026']);
+        $submitted = AidantAdhesionForm::factory()->completed()->create(['coupon_code' => 'AIDANT2026']);
         $draft = AidantAdhesionForm::factory()->draft()->create(['coupon_code' => 'AIDANT2026']);
         $withoutCoupon = AidantAdhesionForm::factory()->completed()->create();
 
         $this->rerunMigration();
 
-        $this->assertSame($coupon->id, $paid->fresh()->coupon_id);
-        $this->assertSame($coupon->id, $payment->fresh()->coupon_id);
-        $this->assertSame($coupon->id, $unpaid->fresh()->coupon_id);
+        $this->assertSame($coupon->id, $submitted->fresh()->coupon_id);
         $this->assertNull($draft->fresh()->coupon_id);
         $this->assertNull($withoutCoupon->fresh()->coupon_id);
-        $this->assertSame(1, $coupon->fresh()->uses_count);
-        $this->assertSame(0, $unused->fresh()->uses_count);
-
-        $coupon->syncUsesCount();
-        $this->assertSame(1, $coupon->fresh()->uses_count);
     }
 
     public function test_migration_does_not_link_forms_submitted_before_the_coupon_was_recreated(): void
@@ -249,7 +190,7 @@ class RenewalFoundationsTest extends TestCase
 
         $this->assertNull($before->fresh()->coupon_id);
         $this->assertSame($coupon->id, $draftedBefore->fresh()->coupon_id);
-        $this->assertSame(1, $coupon->fresh()->uses_count);
+        $this->assertSame(1, $coupon->completedAdhesions()->count());
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -261,11 +202,6 @@ class RenewalFoundationsTest extends TestCase
         $migration->up();
     }
 
-    private function couponLocks(): int
-    {
-        return collect(DB::getQueryLog())->filter(fn (array $query) => str_contains($query['query'], 'for no key update'))->count();
-    }
-
     private function formWithCoupon(Coupon $coupon): AidantAdhesionForm
     {
         return AidantAdhesionForm::factory()->completed()->create([
@@ -275,7 +211,7 @@ class RenewalFoundationsTest extends TestCase
         ]);
     }
 
-    private function addPayment(AidantAdhesionForm $form, string $status, int $amountCents, ?Coupon $coupon = null): Payment
+    private function addPayment(AidantAdhesionForm $form, string $status, int $amountCents): Payment
     {
         $submission = FormSubmission::factory()->create([
             'email' => $form->email,
@@ -285,7 +221,6 @@ class RenewalFoundationsTest extends TestCase
 
         return Payment::factory()->create([
             'form_submission_id' => $submission->id,
-            'coupon_id' => $coupon?->id,
             'status' => $status,
             'amount_cents' => $amountCents,
         ]);

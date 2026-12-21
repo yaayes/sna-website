@@ -239,14 +239,14 @@ class AdhesionPaymentStatusTest extends TestCase
             'coupon_code' => 'REDUC10',
         ]));
 
-        $this->assertSame(0, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
 
         $this->post(route('forms.adhesion.store'), $this->validAdhesionPayload([
             'pending_form_id' => $draft->json('draft_id'),
             'coupon_code' => 'REDUC10',
         ]));
 
-        $this->assertSame(0, $coupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
 
         $this->post(route('forms.adhesion.store'), $this->validAdhesionPayload([
             'pending_form_id' => $draft->json('draft_id'),
@@ -255,8 +255,8 @@ class AdhesionPaymentStatusTest extends TestCase
 
         $this->assertSame(1, AidantAdhesionForm::count());
         $this->assertSame($otherCoupon->id, AidantAdhesionForm::sole()->coupon_id);
-        $this->assertSame(0, $coupon->fresh()->uses_count);
-        $this->assertSame(0, $otherCoupon->fresh()->uses_count);
+        $this->assertSame(0, $coupon->completedAdhesions()->count());
+        $this->assertSame(0, $otherCoupon->completedAdhesions()->count());
     }
 
     // ─── Reuse protection ───────────────────────────────────────────────────────

@@ -3,7 +3,6 @@
 namespace App\Actions;
 
 use App\Models\AidantAdhesionForm;
-use App\Models\Coupon;
 use App\Models\FormSubmission;
 
 class SyncAdhesionFormPaymentStatus
@@ -30,20 +29,9 @@ class SyncAdhesionFormPaymentStatus
             }
 
             (new SyncAdhesionMembership)($form);
-            $this->syncCouponUses($form, $submission);
         }
 
         return $status;
-    }
-
-    /**
-     * Sync the form's coupon and the ones of its checkouts, which differ after a retry.
-     */
-    private function syncCouponUses(AidantAdhesionForm $form, FormSubmission $submission): void
-    {
-        $couponIds = $submission->payments()->pluck('coupon_id')->push($form->coupon_id)->filter()->unique();
-
-        Coupon::query()->findMany($couponIds)->each->syncUsesCount();
     }
 
     /**

@@ -17,7 +17,7 @@ class CouponController extends Controller
 {
     public function index(Request $request): Response
     {
-        $query = Coupon::query()->latest();
+        $query = Coupon::query()->withCount('completedAdhesions')->latest();
 
         if ($search = $request->string('search')->trim()->value()) {
             $query->where(function ($q) use ($search): void {
@@ -34,7 +34,7 @@ class CouponController extends Controller
                 'description' => $coupon->description,
                 'discount_euros' => number_format($coupon->discount_cents / 100, 2, '.', ''),
                 'max_uses' => $coupon->max_uses,
-                'uses_count' => $coupon->uses_count,
+                'uses_count' => $coupon->completed_adhesions_count,
                 'expires_at' => $coupon->expires_at?->format('d/m/Y'),
                 'is_active' => $coupon->is_active,
                 'is_default' => $coupon->is_default,
@@ -86,7 +86,7 @@ class CouponController extends Controller
                 'description' => $coupon->description,
                 'discount_euros' => number_format($coupon->discount_cents / 100, 2, '.', ''),
                 'max_uses' => $coupon->max_uses,
-                'uses_count' => $coupon->uses_count,
+                'uses_count' => $coupon->completedAdhesions()->count(),
                 'expires_at' => $coupon->expires_at?->format('Y-m-d'),
                 'is_active' => $coupon->is_active,
                 'is_default' => $coupon->is_default,

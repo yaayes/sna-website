@@ -3,10 +3,9 @@
 namespace App\Models;
 
 use Database\Factories\CouponFactory;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Coupon extends Model
 {
@@ -27,7 +26,6 @@ class Coupon extends Model
         'description',
         'discount_cents',
         'max_uses',
-        'uses_count',
         'expires_at',
         'is_active',
         'is_default',
@@ -43,36 +41,11 @@ class Coupon extends Model
     }
 
     /**
-     * Recompute the number of uses from the completed adhesions, so that unpaid ones never count.
-     * Safe to call repeatedly. Call it outside the transaction that saves a form.
-     *
-     * The row lock makes simultaneous payments count one after the other. "No key update" does not
-     * conflict with the lock Postgres takes on the coupon when a form or payment references it.
+     * The adhesions this coupon was used for. Unpaid ones do not count as a use.
      */
-    public function syncUsesCount(): void
+    public function completedAdhesions(): HasMany
     {
-        DB::transaction(function (): void {
-            $coupon = self::query()->lock('for no key update')->find($this->id);
-
-            $coupon?->update(['uses_count' => $coupon->completedAdhesions()->count()]);
-        });
-    }
-
-    /**
-     * Completed adhesions this coupon was used for. A retry can change the form's coupon while an
-     * earlier checkout is still payable, so the coupon of the successful payment prevails.
-     */
-    private function completedAdhesions(): Builder
-    {
-        $successful = fn (Builder $payments) => $payments->whereIn('status', Payment::SUCCESSFUL_STATUSES);
-
-        return AidantAdhesionForm::query()
-            ->where('status', AidantAdhesionForm::STATUS_COMPLETED)
-            ->where(fn (Builder $forms) => $forms
-                ->whereHas('submission.payments', fn (Builder $payments) => $successful($payments)->where('coupon_id', $this->id))
-                ->orWhere(fn (Builder $unpaid) => $unpaid
-                    ->where('coupon_id', $this->id)
-                    ->whereDoesntHave('submission.payments', $successful)));
+        return $this->hasMany(AidantAdhesionForm::class)->where('status', AidantAdhesionForm::STATUS_COMPLETED);
     }
 
     /**
@@ -111,8 +84,8 @@ class Coupon extends Model
             return false;
         }
 
-        // Uses only count once paid, so checkouts opened at the same time may slightly exceed the limit.
-        if ($this->max_uses !== null && $this->uses_count >= $this->max_uses) {
+        // Uses only count once paid, so checkouts opened before that may exceed the limit.
+        if ($this->max_uses !== null && $this->completedAdhesions()->count() >= $this->max_uses) {
             return false;
         }
 
