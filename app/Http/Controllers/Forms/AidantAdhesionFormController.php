@@ -224,6 +224,11 @@ class AidantAdhesionFormController extends Controller
                     ]));
                     $form->refresh();
 
+                    if ($submission && $submission->email !== $form->email) {
+                        // The confirmation and its access link must only reach the corrected address.
+                        $submission->forceFill(['email' => $form->email, 'notified_at' => null])->save();
+                    }
+
                     if (! $submission) {
                         $submission = FormSubmission::create([
                             'email' => $form->email,
