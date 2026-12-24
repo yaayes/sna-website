@@ -27,6 +27,7 @@ class CouponFactory extends Factory
             'expires_at' => null,
             'is_active' => true,
             'is_default' => false,
+            'is_sent_in_email' => false,
         ];
     }
 
@@ -38,6 +39,11 @@ class CouponFactory extends Factory
     public function asDefault(): static
     {
         return $this->state(['is_default' => true]);
+    }
+
+    public function sentInEmail(): static
+    {
+        return $this->state(['is_sent_in_email' => true]);
     }
 
     public function expired(): static

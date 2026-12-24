@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Star } from 'lucide-react';
+import { Mail, Star } from 'lucide-react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import AdminTableWrapper from '@/components/admin-table-wrapper';
 import { Badge } from '@/components/ui/badge';
@@ -27,6 +27,7 @@ type CouponItem = {
     expires_at: string | null;
     is_active: boolean;
     is_default: boolean;
+    is_sent_in_email: boolean;
     is_valid: boolean;
 };
 
@@ -102,6 +103,11 @@ export default function CouponsIndex({
                                         {coupon.is_default && (
                                             <span title={`Coupon par défaut (${COUPON_SCOPE_LABELS[coupon.scope].toLowerCase()})`}>
                                                 <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                                            </span>
+                                        )}
+                                        {coupon.is_sent_in_email && (
+                                            <span title="Envoyé dans les emails de renouvellement">
+                                                <Mail className="h-3.5 w-3.5 text-muted-foreground" />
                                             </span>
                                         )}
                                     </span>

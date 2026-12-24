@@ -2,12 +2,13 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import CouponDefaultOptions from '@/components/coupon-default-options';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
-import { COUPON_SCOPE_DEFAULT_HINTS, COUPON_SCOPE_DESCRIPTIONS, COUPON_SCOPE_LABELS } from '@/lib/coupon-scope';
+import { COUPON_SCOPE_DESCRIPTIONS, COUPON_SCOPE_LABELS } from '@/lib/coupon-scope';
 import type { CouponScope } from '@/lib/coupon-scope';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
@@ -23,6 +24,7 @@ interface Coupon {
     expires_at: string | null;
     is_active: boolean;
     is_default: boolean;
+    is_sent_in_email: boolean;
 }
 
 interface Props {
@@ -74,10 +76,10 @@ export default function CouponEditPage({ coupon }: Props) {
         code: coupon.code,
         description: coupon.description ?? '',
         discount_euros: coupon.discount_euros,
-        max_uses: coupon.max_uses !== null ? String(coupon.max_uses) : '',
         expires_at: toDisplayDate(coupon.expires_at),
         is_active: coupon.is_active,
         is_default: coupon.is_default,
+        is_sent_in_email: coupon.is_sent_in_email,
     });
     const [isDatePopoverOpen, setDatePopoverOpen] = useState(false);
 
@@ -103,7 +105,7 @@ export default function CouponEditPage({ coupon }: Props) {
                         <h1 className="text-2xl font-bold tracking-tight">Modifier le coupon</h1>
                         <p className="mt-1 text-sm text-muted-foreground">
                             Utilisations : <strong>{coupon.uses_count}</strong>
-                            {coupon.max_uses !== null ? ` / ${coupon.max_uses}` : ' (illimité)'}
+                            {coupon.max_uses !== null ? ` / ${coupon.max_uses}` : ''}
                         </p>
                     </div>
 
@@ -141,32 +143,17 @@ export default function CouponEditPage({ coupon }: Props) {
                             {errors.description && <p className="text-xs text-red-600">{errors.description}</p>}
                         </div>
 
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label htmlFor="discount_euros">Réduction (€) *</Label>
-                                <Input
-                                    id="discount_euros"
-                                    type="number"
-                                    min="0.01"
-                                    step="0.01"
-                                    value={data.discount_euros}
-                                    onChange={(e) => setData('discount_euros', e.target.value)}
-                                />
-                                {errors.discount_euros && <p className="text-xs text-red-600">{errors.discount_euros}</p>}
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="max_uses">Nb max d'utilisations (vide = illimité)</Label>
-                                <Input
-                                    id="max_uses"
-                                    type="number"
-                                    min="1"
-                                    value={data.max_uses}
-                                    onChange={(e) => setData('max_uses', e.target.value)}
-                                    placeholder="Illimité"
-                                />
-                                {errors.max_uses && <p className="text-xs text-red-600">{errors.max_uses}</p>}
-                            </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="discount_euros">Réduction (€) *</Label>
+                            <Input
+                                id="discount_euros"
+                                type="number"
+                                min="0.01"
+                                step="0.01"
+                                value={data.discount_euros}
+                                onChange={(e) => setData('discount_euros', e.target.value)}
+                            />
+                            {errors.discount_euros && <p className="text-xs text-red-600">{errors.discount_euros}</p>}
                         </div>
 
                         <div className="space-y-2">
@@ -216,18 +203,13 @@ export default function CouponEditPage({ coupon }: Props) {
                             Coupon actif
                         </label>
 
-                        <label className="flex items-center gap-2 text-sm">
-                            <input
-                                type="checkbox"
-                                checked={data.is_default}
-                                onChange={(e) => setData('is_default', e.target.checked)}
-                                className="h-4 w-4 rounded"
-                            />
-                            <span>
-                                Coupon par défaut{' '}
-                                <span className="text-muted-foreground">({COUPON_SCOPE_DEFAULT_HINTS[coupon.scope]})</span>
-                            </span>
-                        </label>
+                        <CouponDefaultOptions
+                            scope={coupon.scope}
+                            isDefault={data.is_default}
+                            isSentInEmail={data.is_sent_in_email}
+                            onDefaultChange={(checked) => setData('is_default', checked)}
+                            onSentInEmailChange={(checked) => setData('is_sent_in_email', checked)}
+                        />
                     </div>
 
                     <div className="flex gap-3">

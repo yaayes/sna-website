@@ -29,6 +29,7 @@ class Coupon extends Model
         'expires_at',
         'is_active',
         'is_default',
+        'is_sent_in_email',
     ];
 
     protected function casts(): array
@@ -37,6 +38,7 @@ class Coupon extends Model
             'expires_at' => 'datetime',
             'is_active' => 'boolean',
             'is_default' => 'boolean',
+            'is_sent_in_email' => 'boolean',
         ];
     }
 

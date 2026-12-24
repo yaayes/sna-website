@@ -38,6 +38,7 @@ class CouponController extends Controller
                 'expires_at' => $coupon->expires_at?->format('d/m/Y'),
                 'is_active' => $coupon->is_active,
                 'is_default' => $coupon->is_default,
+                'is_sent_in_email' => $coupon->is_sent_in_email,
                 'is_valid' => $coupon->isValid(),
             ]),
             'filters' => ['search' => $request->string('search')->trim()->value()],
@@ -53,12 +54,19 @@ class CouponController extends Controller
     {
         $validated = $request->validated();
         $isDefault = (bool) ($validated['is_default'] ?? false);
+        $isSentInEmail = $validated['scope'] === Coupon::SCOPE_RENEWAL && ($validated['is_sent_in_email'] ?? false);
 
-        DB::transaction(function () use ($validated, $isDefault): void {
+        DB::transaction(function () use ($validated, $isDefault, $isSentInEmail): void {
             if ($isDefault) {
                 Coupon::where('is_default', true)
                     ->where('scope', $validated['scope'])
                     ->update(['is_default' => false]);
+            }
+
+            if ($isSentInEmail) {
+                Coupon::where('is_sent_in_email', true)
+                    ->where('scope', $validated['scope'])
+                    ->update(['is_sent_in_email' => false]);
             }
 
             Coupon::create([
@@ -66,10 +74,10 @@ class CouponController extends Controller
                 'scope' => $validated['scope'],
                 'description' => $validated['description'] ?? null,
                 'discount_cents' => (int) round((float) $validated['discount_euros'] * 100),
-                'max_uses' => $validated['max_uses'] ?? null,
                 'expires_at' => $validated['expires_at'] ?? null,
                 'is_active' => (bool) ($validated['is_active'] ?? true),
                 'is_default' => $isDefault,
+                'is_sent_in_email' => $isSentInEmail,
             ]);
         });
 
@@ -90,6 +98,7 @@ class CouponController extends Controller
                 'expires_at' => $coupon->expires_at?->format('Y-m-d'),
                 'is_active' => $coupon->is_active,
                 'is_default' => $coupon->is_default,
+                'is_sent_in_email' => $coupon->is_sent_in_email,
             ],
         ]);
     }
@@ -98,8 +107,9 @@ class CouponController extends Controller
     {
         $validated = $request->validated();
         $isDefault = (bool) ($validated['is_default'] ?? false);
+        $isSentInEmail = $coupon->scope === Coupon::SCOPE_RENEWAL && ($validated['is_sent_in_email'] ?? false);
 
-        DB::transaction(function () use ($validated, $coupon, $isDefault): void {
+        DB::transaction(function () use ($validated, $coupon, $isDefault, $isSentInEmail): void {
             if ($isDefault) {
                 Coupon::where('is_default', true)
                     ->where('scope', $coupon->scope)
@@ -107,14 +117,21 @@ class CouponController extends Controller
                     ->update(['is_default' => false]);
             }
 
+            if ($isSentInEmail) {
+                Coupon::where('is_sent_in_email', true)
+                    ->where('scope', $coupon->scope)
+                    ->where('id', '!=', $coupon->id)
+                    ->update(['is_sent_in_email' => false]);
+            }
+
             $coupon->update([
                 'code' => Str::upper($validated['code']),
                 'description' => $validated['description'] ?? null,
                 'discount_cents' => (int) round((float) $validated['discount_euros'] * 100),
-                'max_uses' => $validated['max_uses'] ?? null,
                 'expires_at' => $validated['expires_at'] ?? null,
                 'is_active' => (bool) ($validated['is_active'] ?? false),
                 'is_default' => $isDefault,
+                'is_sent_in_email' => $isSentInEmail,
             ]);
         });
 
