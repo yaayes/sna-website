@@ -75,8 +75,8 @@ class PaymentController extends Controller
         }
 
         // Going back to the form would invite the customer to pay again.
-        if ($isUnconfirmed) {
-            return $this->paymentStatusPage($payment->isAwaitingCapture() ? 'awaiting_capture' : 'unconfirmed');
+        if ($isUnconfirmed && $payment->isAwaitingCapture()) {
+            return $this->paymentStatusPage('awaiting_capture');
         }
 
         if ($form && $formType) {
@@ -91,12 +91,19 @@ class PaymentController extends Controller
 
             $routeName = "forms.{$formType}.page";
 
+            // The answers wait there in case the customer left without paying.
+            if ($isUnconfirmed) {
+                return $this->paymentStatusPage('unconfirmed', route($routeName));
+            }
+
             if (Route::has($routeName)) {
                 return Inertia::location(route($routeName));
             }
         }
 
-        return Inertia::location(route('forms.adhesion.page'));
+        return $isUnconfirmed
+            ? $this->paymentStatusPage('unconfirmed')
+            : Inertia::location(route('forms.adhesion.page'));
     }
 
     private function isRenewal(mixed $form): bool

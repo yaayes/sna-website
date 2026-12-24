@@ -9,12 +9,14 @@ use App\Models\Member;
 use App\Models\Payment;
 use App\Notifications\FormSubmissionConfirmationNotification;
 use App\Services\CawlPaymentService;
+use ErrorException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
 use OnlinePayments\Sdk\Domain\ErrorResponse;
 use OnlinePayments\Sdk\ReferenceException;
+use OnlinePayments\Sdk\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
@@ -33,6 +35,8 @@ class DoublePaymentTest extends TestCase
     private bool $cawlAnswers = true;
 
     private bool $cawlKnowsTheCheckout = true;
+
+    private int $statusChecks = 0;
 
     /** @var array<int, string> */
     private array $captured = [];
@@ -190,15 +194,115 @@ class DoublePaymentTest extends TestCase
         $this->assertSame(2, Payment::count());
     }
 
-    public function test_a_second_payment_is_blocked_while_cawl_does_not_answer(): void
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    #[DataProvider('forms')]
+    public function test_a_second_payment_is_blocked_while_cawl_does_not_answer(string $form, array $payload): void
+    {
+        $this->submit($form, $payload);
+        $this->cawlAnswers = false;
+
+        $this->from(route("forms.{$form}.page"))->post(route("forms.{$form}.store"), $payload)
+            ->assertRedirect(route("forms.{$form}.page"))
+            ->assertSessionHasErrors('payment');
+
+        $this->assertSame(1, Payment::count());
+    }
+
+    public function test_the_other_payments_are_not_checked_once_cawl_fails_to_answer(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->cawlStatus = 'IN_PROGRESS';
+        $this->submit('soutien', $payload);
+        $this->submit('soutien', $payload);
+        $this->cawlAnswers = false;
+        $this->statusChecks = 0;
+
+        $this->post(route('forms.soutien.store'), $payload)->assertSessionHasErrors('payment');
+
+        $this->assertSame(1, $this->statusChecks);
+    }
+
+    public function test_cawl_calls_give_up_when_nothing_answers(): void
+    {
+        // Accepts connections, but never replies.
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        config([
+            'cawl.api_key' => 'key', 'cawl.api_secret' => 'secret', 'cawl.merchant_id' => 'merchant', 'cawl.env' => 'test',
+            'cawl.endpoints.test' => 'https://'.stream_socket_get_name($server, false),
+            'cawl.read_timeout' => 1,
+        ]);
+        $this->forgetMock(CawlPaymentService::class);
+        $startedAt = microtime(true);
+
+        try {
+            app(CawlPaymentService::class)->getPaymentStatus('payment');
+            $this->fail('The call should have timed out.');
+        } catch (ErrorException) {
+            $this->assertLessThan(5, microtime(true) - $startedAt);
+        }
+    }
+
+    public function test_the_24_hours_are_counted_from_when_the_payment_was_received(): void
     {
         $payload = self::forms()['soutien'][1];
         $this->submit('soutien', $payload);
+        Payment::sole()->update(['status' => 'authorized']);
+        $this->travel(23)->hours();
+        Payment::sole()->update(['status' => 'captured']);
+
+        $this->assertStatusPage($this->submit('soutien', $payload), 'confirmed');
+        $this->travel(2)->hours();
+        $this->submit('soutien', $payload);
+
+        $this->assertSame(2, Payment::count());
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    #[DataProvider('forms')]
+    public function test_correcting_the_email_on_a_retry_does_not_allow_a_second_payment(string $form, array $payload): void
+    {
+        $wrong = $payload;
+        data_set($wrong, $form === 'adhesion' ? 'aidants.0.email' : 'email', 'faute@exemple.fr');
+        $this->cawlStatus = 'IN_PROGRESS';
+        $this->submit($form, $wrong);
+        $this->returnFromPayment();
+        $retriedForm = FormSubmission::sole()->formable;
+        $this->cawlStatus = 'CAPTURED';
+
+        $response = $this->submit($form, [...$payload, 'pending_form_id' => $retriedForm->id]);
+
+        $this->assertStatusPage($response, 'confirmed');
+        $this->assertSame(1, Payment::count());
+        $this->assertNotSame('faute@exemple.fr', $retriedForm->fresh()->email);
+        $this->assertSame($retriedForm->fresh()->email, FormSubmission::sole()->email);
+    }
+
+    public function test_a_form_paid_long_ago_is_not_taken_over_by_someone_else(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->submit('soutien', $payload);
+        $paidForm = FormSubmission::sole()->formable;
+        Payment::sole()->update(['status' => 'captured']);
+        $this->travel(2)->days();
+
+        $this->submit('soutien', [...$payload, 'name' => 'Paul Martin', 'email' => 'paul@exemple.fr', 'pending_form_id' => $paidForm->id]);
+
+        $this->assertSame(2, Payment::count());
+        $this->assertSame('marie@exemple.fr', $paidForm->fresh()->email);
+    }
+
+    public function test_the_answers_are_kept_when_the_return_page_cannot_confirm_the_payment(): void
+    {
+        $this->submit('adhesion', self::adhesionPayload());
         $this->cawlAnswers = false;
 
-        $this->assertStatusPage($this->submit('soutien', $payload), 'unconfirmed');
+        $this->returnFromPayment()->assertInertia(fn ($page) => $page->where('status', 'unconfirmed')->where('formUrl', route('forms.adhesion.page')));
 
-        $this->assertSame(1, Payment::count());
+        $this->get(route('forms.adhesion.page'))->assertInertia(fn ($page) => $page->where('prefillData.aidants.0.prenom', 'Marie'));
     }
 
     public function test_a_checkout_that_cawl_no_longer_knows_does_not_block(): void
@@ -344,6 +448,7 @@ class DoublePaymentTest extends TestCase
                 'returnmac' => 'mac',
             ]);
             $mock->shouldReceive('getHostedCheckoutStatus')->andReturnUsing(function (string $checkoutId): array {
+                $this->statusChecks++;
                 throw_unless($this->cawlAnswers, new RuntimeException('CAWL is down'));
                 throw_unless($this->cawlKnowsTheCheckout, new ReferenceException(404, new ErrorResponse));
 
@@ -356,7 +461,7 @@ class DoublePaymentTest extends TestCase
             });
             $mock->shouldReceive('getPaymentStatus')->andReturnUsing(fn (): array => ['status' => $this->cawlStatus, 'status_code' => 5]);
             $mock->shouldReceive('capturePayment')->andReturnUsing(function (string $paymentId): void {
-                throw_unless($this->captureWorks, new RuntimeException('Capture failed'));
+                throw_unless($this->captureWorks, new ValidationException(400, new ErrorResponse));
                 $this->captured[] = $paymentId;
             });
             $mock->shouldReceive('cancelPayment')->andReturnUsing(function (string $paymentId): void {

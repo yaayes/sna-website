@@ -21,6 +21,8 @@ class SoutienFormController extends Controller
 {
     use PreventsDoublePayments;
 
+    private const PAYMENT_FORM_SESSION_KEY = 'soutien_payment_form_id';
+
     public function show(): Response
     {
         return Inertia::render('forms/soutien', [
@@ -47,47 +49,48 @@ class SoutienFormController extends Controller
         $membershipFeeCents = (int) config('cawl.membership_fee_cents');
         $totalCents = $membershipFeeCents + ($donAmountCents ?? 0);
 
-        $retriedFormId = $pendingFormId
-            ? SoutienForm::whereKey($pendingFormId)->where('email', $payload['email'])->value('id')
+        // The client-supplied id is only trusted for the form this session was just sent to pay for.
+        $retriedForm = $pendingFormId !== null && (int) $pendingFormId === session(self::PAYMENT_FORM_SESSION_KEY)
+            ? SoutienForm::find($pendingFormId)
             : null;
+
+        if ($retriedForm && ! $this->correctEmail($retriedForm, $payload['email'])) {
+            $retriedForm = null;
+        }
+
         $earlierPaymentStatus = $totalCents > 0
-            ? $this->earlierPaymentStatus(SoutienForm::class, ['name'], $payload, $retriedFormId)
+            ? $this->earlierPaymentStatus(SoutienForm::class, ['name'], $payload, $retriedForm?->id)
             : null;
 
         if ($earlierPaymentStatus !== null) {
-            return $this->paymentStatusPage($earlierPaymentStatus);
+            return $this->blockedByEarlierPayment($earlierPaymentStatus, 'forms.soutien.page');
         }
 
-        return DB::transaction(function () use ($payload, $pendingFormId, $totalCents) {
-            if ($pendingFormId) {
-                $form = SoutienForm::whereKey($pendingFormId)
-                    ->where('email', $payload['email'])
-                    ->first();
+        return DB::transaction(function () use ($payload, $retriedForm, $totalCents) {
+            if ($retriedForm) {
+                $form = $retriedForm;
+                $submission = $form->submission;
+                $isPaid = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
 
-                if ($form) {
-                    $submission = $form->submission;
-                    $isPaid = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
-
-                    if ($isPaid) {
-                        return back()->with('success', 'Votre demande de soutien a bien ete enregistree.');
-                    }
-
-                    $form->update($payload);
-                    $form->refresh();
-
-                    if (! $submission) {
-                        $submission = FormSubmission::create([
-                            'email' => $form->email,
-                            'type' => 'soutien',
-                            'formable_type' => SoutienForm::class,
-                            'formable_id' => $form->id,
-                            'access_token' => Str::random(64),
-                            'token_expires_at' => now()->addDays(30),
-                        ]);
-                    }
-
-                    return $this->redirectToPaymentOrSuccess($submission, $totalCents);
+                if ($isPaid) {
+                    return back()->with('success', 'Votre demande de soutien a bien ete enregistree.');
                 }
+
+                $form->update($payload);
+                $form->refresh();
+
+                if (! $submission) {
+                    $submission = FormSubmission::create([
+                        'email' => $form->email,
+                        'type' => 'soutien',
+                        'formable_type' => SoutienForm::class,
+                        'formable_id' => $form->id,
+                        'access_token' => Str::random(64),
+                        'token_expires_at' => now()->addDays(30),
+                    ]);
+                }
+
+                return $this->redirectToPaymentOrSuccess($submission, $totalCents);
             }
 
             $form = SoutienForm::create($payload);
@@ -123,6 +126,8 @@ class SoutienFormController extends Controller
                 'currency' => 'EUR',
                 'status' => 'pending',
             ]);
+
+            session()->put(self::PAYMENT_FORM_SESSION_KEY, $submission->formable_id);
 
             return Inertia::location($checkout['redirect_url']);
         }

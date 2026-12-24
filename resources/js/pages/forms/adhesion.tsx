@@ -2,6 +2,7 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEventHandler } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { trackEvent } from '@/lib/analytics';
+import PaymentBlockedAlert from '@/components/payment-blocked-alert';
 import PublicSiteHeader from '@/components/public-site-header';
 import forms from '@/routes/forms';
 
@@ -17,7 +18,7 @@ type Renewal = {
     year: number;
     memberName: string;
     submitUrl: string;
-    lastPayment: 'failed' | 'unconfirmed' | 'awaiting_capture' | null;
+    lastPayment: 'failed' | 'unconfirmed' | 'unverified' | 'awaiting_capture' | null;
 };
 
 type AidantData = {
@@ -867,6 +868,12 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
                     pouvez réessayer ci-dessous.
                 </p>
             )}
+            {renewal?.lastPayment === 'unverified' && (
+                <p role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    Nous n'arrivons pas à vérifier votre paiement précédent pour le moment, et aucun nouveau paiement n'a
+                    été lancé. Revenez dans quelques minutes : vos réponses sont conservées.
+                </p>
+            )}
             {renewal?.lastPayment === 'failed' && (
                 <p role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                     Le paiement n'a pas abouti et votre adhésion n'est pas encore renouvelée. Vos réponses sont
@@ -878,6 +885,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
                     {Object.values(errors)[0]}
                 </p>
             )}
+            {!renewal && <PaymentBlockedAlert errors={errors} processing={processing} />}
             <AdhesionStepper currentStep={step} totalSteps={totalSteps} />
             {draftSaving && (
                 <p className="mb-3 text-center text-xs text-gray-400">Sauvegarde en cours…</p>

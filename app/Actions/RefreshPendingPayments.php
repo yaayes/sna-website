@@ -6,6 +6,7 @@ use App\Models\Payment;
 use App\Services\CawlPaymentService;
 use Illuminate\Database\Eloquent\Builder;
 use OnlinePayments\Sdk\ReferenceException;
+use OnlinePayments\Sdk\ResponseException;
 use Throwable;
 
 /**
@@ -38,7 +39,8 @@ class RefreshPendingPayments
         $reason = null;
 
         foreach ($paid ? [] : $payments as $payment) {
-            $isVerified = $this->refresh($payment);
+            $error = $this->refresh($payment);
+            $isCawlUnreachable = $error !== null && ! $error instanceof ResponseException;
 
             if ($payment->isSuccessful()) {
                 $paid = $payment;
@@ -46,12 +48,17 @@ class RefreshPendingPayments
                 break;
             }
 
-            if ($payment->authorisationHasExpired()) {
+            if ($payment->authorisationHasExpired() && ! $isCawlUnreachable) {
                 $this->release($payment);
             } elseif ($payment->isAwaitingCapture()) {
                 $reason = self::AWAITING_CAPTURE;
-            } elseif (! $isVerified) {
+            } elseif ($error !== null && ! $this->isUnknownToCawl($error)) {
                 $reason ??= self::UNCONFIRMED;
+            }
+
+            // Each call may wait until it times out: do not ask about the others.
+            if ($isCawlUnreachable) {
+                break;
             }
         }
 
@@ -69,21 +76,26 @@ class RefreshPendingPayments
         return self::CONFIRMED;
     }
 
-    /**
-     * @return bool Whether CAWL answered. It forgets old checkouts, which is an answer too.
-     */
-    private function refresh(Payment $payment): bool
+    private function refresh(Payment $payment): ?Throwable
     {
         try {
             ($this->refreshPaymentStatus)($payment);
 
-            return true;
+            return null;
         } catch (Throwable $exception) {
             report($exception);
             $payment->refresh();
 
-            return $exception instanceof ReferenceException && in_array($exception->getHttpStatusCode(), [404, 410], true);
+            return $exception;
         }
+    }
+
+    /**
+     * CAWL forgets old checkouts, which must not prevent people from paying.
+     */
+    private function isUnknownToCawl(Throwable $error): bool
+    {
+        return $error instanceof ReferenceException && in_array($error->getHttpStatusCode(), [404, 410], true);
     }
 
     /**

@@ -66,6 +66,6 @@ class RefreshPaymentStatus
             ->where('status', '!=', 'captured')
             ->update(['status' => Payment::statusFromCawl($cawlStatus)]);
 
-        $payment->refresh();
+        $payment->refresh()->save();
     }
 }

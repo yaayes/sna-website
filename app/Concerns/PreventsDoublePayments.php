@@ -9,6 +9,7 @@ use App\Models\Member;
 use App\Models\Payment;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -69,13 +70,64 @@ trait PreventsDoublePayments
     }
 
     /**
-     * Says nothing about the payment itself: the visitor is only known by the email and name typed.
+     * Save an email corrected on a retry before asking about the earlier payment: if it went
+     * through, the confirmation and its access link must only reach the corrected address.
+     *
+     * @return bool Whether the form is still the one being retried. If it was paid some time ago
+     *              with another email, this is a new form, maybe from someone else.
      */
-    private function paymentStatusPage(string $status): Response
+    private function correctEmail(Model $form, string $email): bool
+    {
+        $submission = $form->submission;
+
+        if (! $submission || $submission->email === $email) {
+            return true;
+        }
+
+        $payments = $submission->payments();
+
+        if ($payments->clone()->whereIn('status', ['captured', 'authorized'])->exists() && ! $payments->clone()->pendingOrRecentlyPaid()->exists()) {
+            return false;
+        }
+
+        $form->fill(['email' => $email]);
+
+        if ($form instanceof AidantAdhesionForm && isset($form->aidants[0])) {
+            $form->aidants = array_replace_recursive($form->aidants, [['email' => $email]]);
+        }
+
+        $form->save();
+        $submission->forceFill(['email' => $email, 'notified_at' => null])->save();
+
+        return true;
+    }
+
+    /**
+     * What to show instead of a new checkout. While CAWL does not answer, the person stays on the
+     * form to try again with their answers. Otherwise they have nothing left to pay.
+     */
+    private function blockedByEarlierPayment(string $status, string $formRoute): RedirectResponse|Response
+    {
+        if ($status !== RefreshPendingPayments::UNCONFIRMED) {
+            return $this->paymentStatusPage($status);
+        }
+
+        return back(fallback: route($formRoute))->withErrors([
+            'payment' => "Nous n'arrivons pas à vérifier votre paiement précédent pour le moment. Aucun nouveau paiement n'a été lancé. Gardez cette page ouverte et réessayez dans quelques minutes : vos réponses restent affichées.",
+        ]);
+    }
+
+    /**
+     * Says nothing about the payment itself: the visitor is only known by the email and name typed.
+     *
+     * @param  string|null  $formUrl  Where to try again, if the person can.
+     */
+    private function paymentStatusPage(string $status, ?string $formUrl = null): Response
     {
         return Inertia::render('payment/status', [
             'seo' => ['robots' => 'noindex, nofollow'],
             'status' => $status,
+            'formUrl' => $formUrl,
         ]);
     }
 }

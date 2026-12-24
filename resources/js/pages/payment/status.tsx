@@ -23,12 +23,18 @@ const CONTENT: Record<Status, { title: string; paragraphs: string[] }> = {
         title: "Votre paiement n'est pas encore confirmé",
         paragraphs: [
             "Nous n'avons pas pu vérifier votre paiement pour le moment.",
-            "Si vous l'avez terminé, merci de ne pas payer une deuxième fois : vous recevrez un email dès qu'il sera confirmé. Si vous l'avez abandonné, vous pouvez remplir de nouveau le formulaire dans quelques minutes.",
+            "Si vous l'avez terminé, merci de ne pas payer une deuxième fois : vous recevrez un email dès qu'il sera confirmé. Si vous l'avez abandonné, vous pouvez réessayer dans quelques minutes.",
         ],
     },
 };
 
-export default function PaymentStatusPage({ status }: { status: Status }) {
+export default function PaymentStatusPage({
+    status,
+    formUrl,
+}: {
+    status: Status;
+    formUrl: string | null;
+}) {
     const { title, paragraphs } = CONTENT[status];
 
     return (
@@ -47,6 +53,15 @@ export default function PaymentStatusPage({ status }: { status: Status }) {
                             {paragraph}
                         </p>
                     ))}
+
+                    {formUrl && (
+                        <Link
+                            href={formUrl}
+                            className="mr-3 inline-block rounded-full bg-sna-teal px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-sna-teal-dark"
+                        >
+                            Revenir au formulaire
+                        </Link>
+                    )}
 
                     <Link
                         href={

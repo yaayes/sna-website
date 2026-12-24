@@ -34,12 +34,25 @@ class Payment extends Model
         'raw_response',
     ];
 
+    /**
+     * Keep the time the payment first succeeded: it is saved again when its capture is confirmed.
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (Payment $payment): void {
+            if ($payment->isSuccessful()) {
+                $payment->paid_at ??= now();
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [
             'amount_cents' => 'integer',
             'status_code' => 'integer',
             'raw_response' => 'array',
+            'paid_at' => 'datetime',
         ];
     }
 
@@ -84,7 +97,7 @@ class Payment extends Model
             ->where('status', 'pending')
             ->orWhere(fn (Builder $paid) => $paid
                 ->whereIn('status', ['captured', 'authorized'])
-                ->where('updated_at', '>=', now()->subHours(self::RECENTLY_PAID_HOURS))));
+                ->where('paid_at', '>=', now()->subHours(self::RECENTLY_PAID_HOURS))));
     }
 
     /**

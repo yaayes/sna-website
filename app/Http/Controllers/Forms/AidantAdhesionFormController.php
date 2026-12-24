@@ -189,7 +189,7 @@ class AidantAdhesionFormController extends Controller
                 && ($reusableForm || ! $this->isMemberThisYear($payload));
 
             if (! $isAdhesionToSave) {
-                return $this->paymentStatusPage($earlierPaymentStatus);
+                return $this->blockedByEarlierPayment($earlierPaymentStatus, 'forms.adhesion.page');
             }
 
             // The coupon covers the fee: only the donation has to wait for the earlier payment.
@@ -240,28 +240,6 @@ class AidantAdhesionFormController extends Controller
         });
 
         return $earlierPaymentStatus !== null ? $this->paymentStatusPage($earlierPaymentStatus) : $response;
-    }
-
-    /**
-     * Save an email corrected on a retry before asking about the earlier payment: if it went
-     * through, the confirmation and its access link must only reach the corrected address.
-     */
-    private function correctEmail(AidantAdhesionForm $form, string $email): void
-    {
-        $submission = $form->submission;
-
-        if (! $submission || $submission->email === $email || ! $submission->payments()->pendingOrRecentlyPaid()->exists()) {
-            return;
-        }
-
-        $aidants = $form->aidants;
-
-        if (isset($aidants[0])) {
-            $aidants[0]['email'] = $email;
-        }
-
-        $form->update(['email' => $email, 'aidants' => $aidants]);
-        $submission->forceFill(['email' => $email, 'notified_at' => null])->save();
     }
 
     /**

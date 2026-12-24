@@ -15,6 +15,7 @@ use App\Models\Payment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
@@ -27,6 +28,8 @@ class RenewalController extends Controller
     use HandlesAdhesionSubmissions;
 
     public const PAYMENT_FORM_SESSION_KEY = 'renewal_payment_form_id';
+
+    private const DONATION_HELD_SESSION_KEY = 'renewal_donation_held';
 
     public function show(Request $request, int $member, int $year): Response
     {
@@ -42,7 +45,7 @@ class RenewalController extends Controller
             return $this->statusPage($request, 'renewed', Response::HTTP_OK, [
                 'year' => $year,
                 'memberName' => $renewingMember->prenom,
-                'donationFailed' => $this->donationFailed($renewingMember, $year),
+                'donationFailed' => session(self::DONATION_HELD_SESSION_KEY, false) || $this->donationFailed($renewingMember, $year),
             ]);
         }
 
@@ -58,7 +61,9 @@ class RenewalController extends Controller
                 'submitUrl' => $request->getRequestUri(),
                 'lastPayment' => match (true) {
                     $lastPayment === null => null,
-                    $blockingStatus !== null => $blockingStatus,
+                    // CAWL does not answer, unlike "unconfirmed": a checkout the member seems to have left.
+                    $blockingStatus === RefreshPendingPayments::UNCONFIRMED => 'unverified',
+                    $blockingStatus === RefreshPendingPayments::AWAITING_CAPTURE => 'awaiting_capture',
                     $lastPayment->isFailed() => 'failed',
                     default => 'unconfirmed',
                 },
@@ -88,12 +93,16 @@ class RenewalController extends Controller
 
         // A payment made in the meantime must complete the renewal, not be asked for twice.
         $renewingMember = Member::findOrFail($member);
+        $blockingStatus = $this->refreshPendingPayments($renewingMember, $year);
 
-        if ($this->refreshPendingPayments($renewingMember, $year) !== null) {
+        if ($blockingStatus !== null && $feeDueCents > 0) {
+            // The coupon and the donation stay those of the earlier payment, which may still go through.
+            $renewingMember->pendingRenewal($year)?->update(Arr::except($this->adhesionAttributes($validated), ['coupon_code']));
+
             return redirect()->to($request->getRequestUri());
         }
 
-        [$submission, $checkoutUrl] = DB::transaction(function () use ($member, $year, $attributes, $feeDueCents, $donationCents): array {
+        [$submission, $checkoutUrl] = DB::transaction(function () use ($member, $year, $attributes, $feeDueCents, $donationCents, $blockingStatus): array {
             // Submitting twice at the same time must not create two renewals.
             $renewingMember = Member::query()->lockForUpdate()->findOrFail($member);
 
@@ -109,7 +118,8 @@ class RenewalController extends Controller
                 (new SyncAdhesionMembership)($form);
             }
 
-            $totalCents = $feeDueCents + ($donationCents ?? 0);
+            // A coupon covers the fee: only the donation has to wait for the earlier payment.
+            $totalCents = $blockingStatus === null ? $feeDueCents + ($donationCents ?? 0) : 0;
             $checkoutUrl = $totalCents > 0 ? $this->startCheckout($submission, $totalCents, 'REN') : null;
 
             session()->put(self::PAYMENT_FORM_SESSION_KEY, $form->id);
@@ -120,6 +130,10 @@ class RenewalController extends Controller
         // The membership is active, whether or not the member goes on to pay the donation.
         if ($submission !== null && $feeDueCents === 0) {
             (new NotifyOnFormSubmissionCreated)($submission);
+        }
+
+        if ($submission !== null && $blockingStatus !== null && $donationCents > 0) {
+            session()->flash(self::DONATION_HELD_SESSION_KEY, true);
         }
 
         return $checkoutUrl !== null

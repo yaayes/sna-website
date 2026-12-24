@@ -33,6 +33,8 @@ class CawlPaymentService
             config('cawl.api_secret'),
             $apiEndpoint,
             'SNA-Website',
+            connectTimeout: config('cawl.connect_timeout'),
+            readTimeout: config('cawl.read_timeout'),
         );
 
         $authenticator = new V1HmacAuthenticator($config);

@@ -438,10 +438,34 @@ class RenewalTest extends TestCase
         $url = $this->member->renewalUrl(2027);
 
         $this->post($url, $this->payload());
-        $this->post($url, $this->payload())->assertRedirect($url);
-        $this->get($url)->assertInertia(fn ($page) => $page->where('renewal.lastPayment', 'unconfirmed'));
+        $changed = $this->payload();
+        $changed['aidants'][0]['commune'] = 'Nouvelle Commune';
+        $this->post($url, $changed)->assertRedirect($url);
+        $this->get($url)->assertInertia(fn ($page) => $page
+            ->where('renewal.lastPayment', 'unverified')
+            ->where('prefillData.aidants.0.commune', 'Nouvelle Commune'));
 
         $this->assertSame(1, Payment::count());
+    }
+
+    public function test_member_renews_for_free_while_cawl_does_not_answer_and_only_the_donation_waits(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new \RuntimeException('CAWL is down'));
+        });
+        Coupon::factory()->create(['code' => 'OFFERT', 'discount_cents' => 2000, 'scope' => Coupon::SCOPE_RENEWAL]);
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->post($url, [...$this->payload(), 'coupon_code' => 'OFFERT', 'don_amount' => '10'])->assertRedirect($url);
+
+        $this->assertTrue($this->member->hasMembershipFor(2027));
+        $this->assertSame(1, Payment::count());
+        $this->get($url)->assertInertia(fn ($page) => $page->where('status', 'renewed')->where('donationFailed', true));
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
     }
 
     // ─── Rules ──────────────────────────────────────────────────────────────────
