@@ -37,6 +37,11 @@ class Member extends Model
         return $this->hasMany(Membership::class);
     }
 
+    public function renewalEmails(): HasMany
+    {
+        return $this->hasMany(RenewalEmail::class);
+    }
+
     /**
      * The member's most recent completed adhesion form, used to pre-fill renewals.
      */

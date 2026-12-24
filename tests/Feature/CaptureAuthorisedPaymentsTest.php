@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Payment;
 use App\Services\CawlPaymentService;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\WithFaker;
 use Mockery\MockInterface;
@@ -255,5 +257,13 @@ class CaptureAuthorisedPaymentsTest extends TestCase
         $this->artisan('payments:capture-authorised')
             ->expectsOutput('No authorised payments found.')
             ->assertSuccessful();
+    }
+
+    public function test_captures_are_tried_again_every_hour(): void
+    {
+        $event = collect(app(Schedule::class)->events())
+            ->first(fn (Event $event): bool => str_contains((string) $event->command, 'payments:capture-authorised'));
+
+        $this->assertSame('0 * * * *', $event?->expression);
     }
 }
