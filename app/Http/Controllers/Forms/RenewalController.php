@@ -36,7 +36,7 @@ class RenewalController extends Controller
             return $this->statusPage($request, 'invalid', Response::HTTP_FORBIDDEN);
         }
 
-        $this->refreshPendingPayments($renewingMember, $year);
+        $blockingStatus = $this->refreshPendingPayments($renewingMember, $year);
 
         if ($renewingMember->hasMembershipFor($year)) {
             return $this->statusPage($request, 'renewed', Response::HTTP_OK, [
@@ -58,7 +58,7 @@ class RenewalController extends Controller
                 'submitUrl' => $request->getRequestUri(),
                 'lastPayment' => match (true) {
                     $lastPayment === null => null,
-                    $payments->clone()->awaitingCapture()->exists() => 'awaiting_capture',
+                    $blockingStatus !== null => $blockingStatus,
                     $lastPayment->isFailed() => 'failed',
                     default => 'unconfirmed',
                 },
@@ -88,9 +88,8 @@ class RenewalController extends Controller
 
         // A payment made in the meantime must complete the renewal, not be asked for twice.
         $renewingMember = Member::findOrFail($member);
-        $this->refreshPendingPayments($renewingMember, $year);
 
-        if ($renewingMember->pendingRenewal($year)?->submission?->payments()->awaitingCapture()->exists()) {
+        if ($this->refreshPendingPayments($renewingMember, $year) !== null) {
             return redirect()->to($request->getRequestUri());
         }
 
@@ -145,15 +144,13 @@ class RenewalController extends Controller
 
     /**
      * Ask CAWL about the renewal's payments whose outcome is unknown, and complete the renewal if
-     * one of them succeeded.
+     * one of them succeeded. Returns why the member must not pay again, or null if they can.
      */
-    private function refreshPendingPayments(Member $member, int $year): void
+    private function refreshPendingPayments(Member $member, int $year): ?string
     {
         $submission = $member->pendingRenewal($year)?->submission;
 
-        if ($submission) {
-            app(RefreshPendingPayments::class)($submission->payments()->getQuery());
-        }
+        return $submission ? app(RefreshPendingPayments::class)($submission->payments()->getQuery()) : null;
     }
 
     /**

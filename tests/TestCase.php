@@ -47,6 +47,9 @@ abstract class TestCase extends BaseTestCase
                 'redirect_url' => 'https://payment.example/checkout',
                 'returnmac' => 'mac',
             ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn([
+                'status' => 'IN_PROGRESS', 'status_code' => null, 'cawl_payment_id' => null, 'raw' => [],
+            ]);
         });
     }
 }

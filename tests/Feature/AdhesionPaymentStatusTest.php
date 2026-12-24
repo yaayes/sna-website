@@ -378,6 +378,9 @@ class AdhesionPaymentStatusTest extends TestCase
     private function mockCheckouts(array $hostedCheckoutIds): void
     {
         $this->mock(CawlPaymentService::class, function (MockInterface $mock) use ($hostedCheckoutIds): void {
+            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn([
+                'status' => 'IN_PROGRESS', 'status_code' => null, 'cawl_payment_id' => null, 'raw' => [],
+            ]);
             $mock->shouldReceive('createHostedCheckout')
                 ->times(count($hostedCheckoutIds))
                 ->andReturn(...array_map(fn (string $id) => [

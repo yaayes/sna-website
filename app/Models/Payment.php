@@ -16,6 +16,12 @@ class Payment extends Model
     /** CAWL status codes of the PENDING_CAPTURE status. */
     private const PENDING_CAPTURE_CODES = [5, 56];
 
+    /** CAWL keeps a final authorisation for 7 days. A capture refused later leaves it unchanged. */
+    private const AUTHORISATION_DAYS = 7;
+
+    /** Within this time, a second payment is taken for a mistake rather than another donation. */
+    private const RECENTLY_PAID_HOURS = 24;
+
     protected $fillable = [
         'form_submission_id',
         'merchant_reference',
@@ -65,6 +71,28 @@ class Payment extends Model
     public function isAwaitingCapture(): bool
     {
         return $this->status === 'pending' && in_array($this->status_code, self::PENDING_CAPTURE_CODES, true);
+    }
+
+    /**
+     * Payments that may make a new one unnecessary.
+     *
+     * @param  Builder<Payment>  $query
+     */
+    public function scopePendingOrRecentlyPaid(Builder $query): void
+    {
+        $query->where(fn (Builder $payments) => $payments
+            ->where('status', 'pending')
+            ->orWhere(fn (Builder $paid) => $paid
+                ->whereIn('status', ['captured', 'authorized'])
+                ->where('updated_at', '>=', now()->subHours(self::RECENTLY_PAID_HOURS))));
+    }
+
+    /**
+     * Whether it is too late to collect a payment that is still pending.
+     */
+    public function authorisationHasExpired(): bool
+    {
+        return $this->status === 'pending' && $this->created_at->lte(now()->subDays(self::AUTHORISATION_DAYS));
     }
 
     public function isFailed(): bool

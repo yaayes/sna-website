@@ -98,10 +98,10 @@ Route::inertia('/formulaire/moi-aussi', 'forms/moi-aussi')->name('forms.moi-auss
 Route::inertia('/formulaire/contact', 'forms/contact')->name('forms.contact.page');
 
 // Form submissions (no auth required)
-Route::post('/formulaire/adhesion', [AidantAdhesionFormController::class, 'store'])->name('forms.adhesion.store');
+Route::post('/formulaire/adhesion', [AidantAdhesionFormController::class, 'store'])->middleware('throttle:20,1,payment-forms')->name('forms.adhesion.store');
 Route::post('/formulaire/renouvellement/{member}/{year}', [RenewalController::class, 'store'])->whereNumber(['member', 'year'])->name('forms.renewal.store');
-Route::post('/formulaire/soutien', [SoutienFormController::class, 'store'])->name('forms.soutien.store');
-Route::post('/formulaire/partenaire', [PartenaireFormController::class, 'store'])->name('forms.partenaire.store');
+Route::post('/formulaire/soutien', [SoutienFormController::class, 'store'])->middleware('throttle:20,1,payment-forms')->name('forms.soutien.store');
+Route::post('/formulaire/partenaire', [PartenaireFormController::class, 'store'])->middleware('throttle:20,1,payment-forms')->name('forms.partenaire.store');
 Route::post('/formulaire/moi-aussi', [MoiAussiFormController::class, 'store'])->name('forms.moi-aussi.store');
 Route::post('/formulaire/contact', [ContactFormController::class, 'store'])->name('forms.contact.store');
 Route::post('/rejoindre-le-sna', [RejoindreSnaFormController::class, 'store'])->name('forms.rejoindre-sna.store');

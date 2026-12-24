@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
+use App\Models\FormSubmission;
+use App\Models\Member;
 use App\Models\Payment;
 use App\Notifications\FormSubmissionConfirmationNotification;
 use App\Services\CawlPaymentService;
@@ -11,6 +13,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
+use OnlinePayments\Sdk\Domain\ErrorResponse;
+use OnlinePayments\Sdk\ReferenceException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
@@ -27,6 +31,14 @@ class DoublePaymentTest extends TestCase
     private bool $captureWorks = false;
 
     private bool $cawlAnswers = true;
+
+    private bool $cawlKnowsTheCheckout = true;
+
+    /** @var array<int, string> */
+    private array $captured = [];
+
+    /** @var array<int, string> */
+    private array $released = [];
 
     protected function setUp(): void
     {
@@ -160,6 +172,167 @@ class DoublePaymentTest extends TestCase
         $this->assertSame('pending', Payment::sole()->status);
     }
 
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    #[DataProvider('forms')]
+    public function test_a_payment_already_received_is_not_asked_for_twice(string $form, array $payload): void
+    {
+        $this->submit($form, $payload);
+        Payment::sole()->update(['status' => 'captured']);
+
+        $this->assertStatusPage($this->submit($form, $payload), 'confirmed');
+        $this->assertSame(1, Payment::count());
+
+        $this->travel(2)->days();
+        $this->submit($form, $payload);
+
+        $this->assertSame(2, Payment::count());
+    }
+
+    public function test_a_second_payment_is_blocked_while_cawl_does_not_answer(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->submit('soutien', $payload);
+        $this->cawlAnswers = false;
+
+        $this->assertStatusPage($this->submit('soutien', $payload), 'unconfirmed');
+
+        $this->assertSame(1, Payment::count());
+    }
+
+    public function test_a_checkout_that_cawl_no_longer_knows_does_not_block(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->submit('soutien', $payload);
+        $this->cawlKnowsTheCheckout = false;
+
+        $this->submit('soutien', $payload);
+
+        $this->assertSame(2, Payment::count());
+    }
+
+    public function test_only_one_of_several_authorised_payments_is_collected(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->cawlStatus = 'IN_PROGRESS';
+        $this->submit('soutien', $payload);
+        $this->submit('soutien', $payload);
+        $this->submit('soutien', $payload);
+        [$first, $second, $third] = Payment::oldest('id')->get()->all();
+        $third->update(['cawl_payment_id' => 'payment-third', 'status_code' => 5]);
+        $this->cawlStatus = 'PENDING_CAPTURE';
+        $this->captureWorks = true;
+
+        $this->assertStatusPage($this->submit('soutien', $payload), 'confirmed');
+
+        $this->assertSame(["payment-{$first->hosted_checkout_id}"], $this->captured);
+        $this->assertSame(['payment-third'], $this->released);
+        $this->assertSame(['authorized', 'pending', 'cancelled'], [$first->fresh()->status, $second->fresh()->status, $third->fresh()->status]);
+    }
+
+    public function test_an_expired_authorisation_is_released_and_no_longer_blocks(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->submit('soutien', $payload);
+        $this->returnFromPayment();
+        $payment = Payment::sole();
+
+        $this->travel(6)->days();
+        $this->assertStatusPage($this->submit('soutien', $payload), 'awaiting_capture');
+        $this->assertSame([], $this->released);
+
+        $this->travel(1)->days();
+        $this->submit('soutien', $payload);
+
+        $this->assertSame(2, Payment::count());
+        $this->assertSame('cancelled', $payment->fresh()->status);
+        $this->assertSame([$payment->fresh()->cawl_payment_id], $this->released);
+    }
+
+    public function test_the_confirmation_goes_to_the_email_corrected_on_a_retry(): void
+    {
+        $this->submit('adhesion', self::adhesionPayload(['email' => 'faute@exemple.fr']));
+        $this->returnFromPayment();
+        $this->captureWorks = true;
+
+        $response = $this->submit('adhesion', [...self::adhesionPayload(), 'pending_form_id' => AidantAdhesionForm::sole()->id]);
+
+        $this->assertStatusPage($response, 'confirmed');
+        $form = AidantAdhesionForm::sole();
+        $this->assertSame(['marie@exemple.fr', 'marie@exemple.fr'], [$form->email, $form->aidants[0]['email']]);
+        $this->assertSame('marie@exemple.fr', FormSubmission::sole()->email);
+        $this->assertSame('marie@exemple.fr', Member::sole()->email);
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+        Notification::assertSentOnDemand(
+            FormSubmissionConfirmationNotification::class,
+            fn ($notification, array $channels, object $notifiable): bool => $notifiable->routes['mail'] === 'marie@exemple.fr',
+        );
+    }
+
+    public function test_the_confirmation_is_sent_again_when_the_email_is_corrected_after_the_payment(): void
+    {
+        $this->submit('adhesion', self::adhesionPayload(['email' => 'faute@exemple.fr']));
+        $this->captureWorks = true;
+        $this->returnFromPayment();
+
+        $response = $this->submit('adhesion', [...self::adhesionPayload(), 'pending_form_id' => AidantAdhesionForm::sole()->id]);
+
+        $this->assertStatusPage($response, 'confirmed');
+        $this->assertSame('marie@exemple.fr', AidantAdhesionForm::sole()->member->email);
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 2);
+    }
+
+    public function test_a_payment_for_last_year_does_not_replace_the_adhesion_for_this_year(): void
+    {
+        $this->travelTo('2026-12-31 22:00');
+        $this->submit('adhesion', self::adhesionPayload());
+        $this->returnFromPayment();
+        $lastYear = AidantAdhesionForm::sole();
+        $this->travelTo('2027-01-01 09:00');
+
+        $this->submit('adhesion', [...self::adhesionPayload(), 'pending_form_id' => $lastYear->id]);
+
+        $this->assertSame(2, Payment::count());
+        $this->assertSame(2027, AidantAdhesionForm::latest('id')->first()->membershipYear());
+        $this->assertSame(1, $lastYear->submission->payments()->count());
+    }
+
+    public function test_an_adhesion_covered_by_a_coupon_is_saved_while_its_donation_waits(): void
+    {
+        Coupon::factory()->create(['code' => 'GRATUIT', 'discount_cents' => 2000]);
+        $this->submit('adhesion', self::adhesionPayload());
+        $this->returnFromPayment();
+        $payload = [...self::adhesionPayload(), 'coupon_code' => 'GRATUIT', 'don_amount' => '10'];
+
+        $this->assertStatusPage($this->submit('adhesion', $payload), 'awaiting_capture');
+
+        $this->assertSame(1, Payment::count());
+        $this->assertTrue(Member::sole()->hasMembershipFor(now()->year));
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+
+        $this->assertStatusPage($this->submit('adhesion', $payload), 'awaiting_capture');
+        $this->assertSame(2, AidantAdhesionForm::count());
+    }
+
+    public function test_the_order_of_the_names_does_not_matter_in_a_single_field(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->submit('soutien', $payload);
+        $this->returnFromPayment();
+
+        $this->assertStatusPage($this->submit('soutien', [...$payload, 'name' => 'DUPONT  Marie']), 'awaiting_capture');
+    }
+
+    public function test_paid_forms_cannot_be_submitted_in_a_loop(): void
+    {
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            $this->post(route('forms.soutien.store'))->assertRedirect();
+        }
+
+        $this->post(route('forms.adhesion.store'))->assertTooManyRequests();
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────────
 
     private function fakeCawl(): void
@@ -172,6 +345,7 @@ class DoublePaymentTest extends TestCase
             ]);
             $mock->shouldReceive('getHostedCheckoutStatus')->andReturnUsing(function (string $checkoutId): array {
                 throw_unless($this->cawlAnswers, new RuntimeException('CAWL is down'));
+                throw_unless($this->cawlKnowsTheCheckout, new ReferenceException(404, new ErrorResponse));
 
                 return [
                     'status' => $this->cawlStatus,
@@ -180,8 +354,13 @@ class DoublePaymentTest extends TestCase
                     'raw' => [],
                 ];
             });
-            $mock->shouldReceive('capturePayment')->andReturnUsing(function (): void {
+            $mock->shouldReceive('getPaymentStatus')->andReturnUsing(fn (): array => ['status' => $this->cawlStatus, 'status_code' => 5]);
+            $mock->shouldReceive('capturePayment')->andReturnUsing(function (string $paymentId): void {
                 throw_unless($this->captureWorks, new RuntimeException('Capture failed'));
+                $this->captured[] = $paymentId;
+            });
+            $mock->shouldReceive('cancelPayment')->andReturnUsing(function (string $paymentId): void {
+                $this->released[] = $paymentId;
             });
         });
     }

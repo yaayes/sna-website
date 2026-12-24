@@ -8,7 +8,8 @@ const CONTENT: Record<Status, { title: string; paragraphs: string[] }> = {
         title: 'Votre paiement précédent a bien été reçu',
         paragraphs: [
             "Vous n'avez rien d'autre à payer : aucun nouveau paiement n'a été lancé.",
-            'Vous allez recevoir un email de confirmation. Merci de votre soutien !',
+            'Un email de confirmation vous a été envoyé. Merci de votre soutien !',
+            'Si vous souhaitez faire un autre paiement, vous pourrez remplir de nouveau le formulaire demain.',
         ],
     },
     awaiting_capture: {
@@ -22,7 +23,7 @@ const CONTENT: Record<Status, { title: string; paragraphs: string[] }> = {
         title: "Votre paiement n'est pas encore confirmé",
         paragraphs: [
             "Nous n'avons pas pu vérifier votre paiement pour le moment.",
-            "Si vous l'avez terminé, merci de ne pas payer une deuxième fois : vous recevrez un email dès qu'il sera confirmé. Si vous l'avez abandonné, vous pouvez remplir de nouveau le formulaire.",
+            "Si vous l'avez terminé, merci de ne pas payer une deuxième fois : vous recevrez un email dès qu'il sera confirmé. Si vous l'avez abandonné, vous pouvez remplir de nouveau le formulaire dans quelques minutes.",
         ],
     },
 };

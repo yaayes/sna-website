@@ -48,12 +48,12 @@ class PartenaireFormController extends Controller
         $retriedFormId = $pendingFormId
             ? PartenaireForm::whereKey($pendingFormId)->where('email', $validated['email'])->value('id')
             : null;
-        $earlierPaymentPage = $totalCents > 0
-            ? $this->earlierPaymentPage(PartenaireForm::class, ['organisation_name'], $validated, $retriedFormId)
+        $earlierPaymentStatus = $totalCents > 0
+            ? $this->earlierPaymentStatus(PartenaireForm::class, ['organisation_name'], $validated, $retriedFormId)
             : null;
 
-        if ($earlierPaymentPage !== null) {
-            return $earlierPaymentPage;
+        if ($earlierPaymentStatus !== null) {
+            return $this->paymentStatusPage($earlierPaymentStatus);
         }
 
         return DB::transaction(function () use ($validated, $pendingFormId, $attachments, $totalCents) {

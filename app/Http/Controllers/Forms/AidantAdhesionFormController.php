@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Actions\RefreshPendingPayments;
 use App\Actions\SyncAdhesionMembership;
 use App\Concerns\HandlesAdhesionSubmissions;
 use App\Concerns\PreventsDoublePayments;
@@ -12,6 +13,7 @@ use App\Http\Requests\Forms\StoreAidantAdhesionFormRequest;
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\FormSubmission;
+use App\Models\Member;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -173,12 +175,25 @@ class AidantAdhesionFormController extends Controller
         $membershipFeeDueCents = max(0, (int) config('cawl.membership_fee_cents') - $couponDiscountCents);
         $totalCents = $membershipFeeDueCents + ($donAmountCents ?? 0);
 
-        $earlierPaymentPage = $totalCents > 0
-            ? $this->earlierPaymentPage(AidantAdhesionForm::class, ['prenom', 'nom'], $payload, $reusableForm?->id)
+        if ($totalCents > 0 && $reusableForm) {
+            $this->correctEmail($reusableForm, $payload['email']);
+        }
+
+        $earlierPaymentStatus = $totalCents > 0
+            ? $this->earlierPaymentStatus(AidantAdhesionForm::class, ['prenom', 'nom'], $payload, $reusableForm?->id)
             : null;
 
-        if ($earlierPaymentPage !== null) {
-            return $earlierPaymentPage;
+        if ($earlierPaymentStatus !== null) {
+            $isAdhesionToSave = $membershipFeeDueCents === 0
+                && $earlierPaymentStatus !== RefreshPendingPayments::CONFIRMED
+                && ($reusableForm || ! $this->isMemberThisYear($payload));
+
+            if (! $isAdhesionToSave) {
+                return $this->paymentStatusPage($earlierPaymentStatus);
+            }
+
+            // The coupon covers the fee: only the donation has to wait for the earlier payment.
+            $totalCents = 0;
         }
 
         // The adhesion only counts once its membership fee is paid. When a coupon covers the
@@ -187,7 +202,7 @@ class AidantAdhesionFormController extends Controller
             ? AidantAdhesionForm::STATUS_PENDING_PAYMENT
             : AidantAdhesionForm::STATUS_COMPLETED;
 
-        return DB::transaction(function () use ($payload, $reusableForm, $totalCents, $status) {
+        $response = DB::transaction(function () use ($payload, $reusableForm, $totalCents, $status) {
             if ($reusableForm) {
                 $form = $reusableForm;
                 $submission = $form->submission;
@@ -223,6 +238,42 @@ class AidantAdhesionFormController extends Controller
 
             return $this->redirectToPaymentOrSuccess($form, $submission, $totalCents);
         });
+
+        return $earlierPaymentStatus !== null ? $this->paymentStatusPage($earlierPaymentStatus) : $response;
+    }
+
+    /**
+     * Save an email corrected on a retry before asking about the earlier payment: if it went
+     * through, the confirmation and its access link must only reach the corrected address.
+     */
+    private function correctEmail(AidantAdhesionForm $form, string $email): void
+    {
+        $submission = $form->submission;
+
+        if (! $submission || $submission->email === $email || ! $submission->payments()->pendingOrRecentlyPaid()->exists()) {
+            return;
+        }
+
+        $aidants = $form->aidants;
+
+        if (isset($aidants[0])) {
+            $aidants[0]['email'] = $email;
+        }
+
+        $form->update(['email' => $email, 'aidants' => $aidants]);
+        $submission->forceFill(['email' => $email, 'notified_at' => null])->save();
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    private function isMemberThisYear(array $attributes): bool
+    {
+        return (bool) Member::query()
+            ->where('email', Member::normalizeEmail($attributes['email']))
+            ->where('name_key', Member::nameKey($attributes['prenom'], $attributes['nom']))
+            ->first()
+            ?->hasMembershipFor(now()->year);
     }
 
     /**
@@ -248,7 +299,8 @@ class AidantAdhesionFormController extends Controller
      *
      * A form is only reusable by the visitor who owns it: a draft through its secret draft
      * token, or the form this session was just sent to pay for. The client-supplied
-     * pending_form_id alone is never trusted.
+     * pending_form_id alone is never trusted. A form started last year would give a membership
+     * for last year, so it is not reused.
      */
     private function findReusableForm(?int $pendingFormId, ?string $draftToken): ?AidantAdhesionForm
     {
@@ -256,6 +308,7 @@ class AidantAdhesionFormController extends Controller
             $draftForm = AidantAdhesionForm::where('draft_token', $draftToken)
                 ->where('status', AidantAdhesionForm::STATUS_DRAFT)
                 ->whereNull('draft_completed_at')
+                ->forMembershipYear(now()->year)
                 ->first();
 
             if ($draftForm && ($pendingFormId === null || $draftForm->id === $pendingFormId)) {
@@ -267,6 +320,7 @@ class AidantAdhesionFormController extends Controller
             return AidantAdhesionForm::query()
                 ->whereKey($pendingFormId)
                 ->whereIn('status', [AidantAdhesionForm::STATUS_PENDING_PAYMENT, AidantAdhesionForm::STATUS_COMPLETED])
+                ->forMembershipYear(now()->year)
                 ->first();
         }
 

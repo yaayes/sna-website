@@ -50,12 +50,12 @@ class SoutienFormController extends Controller
         $retriedFormId = $pendingFormId
             ? SoutienForm::whereKey($pendingFormId)->where('email', $payload['email'])->value('id')
             : null;
-        $earlierPaymentPage = $totalCents > 0
-            ? $this->earlierPaymentPage(SoutienForm::class, ['name'], $payload, $retriedFormId)
+        $earlierPaymentStatus = $totalCents > 0
+            ? $this->earlierPaymentStatus(SoutienForm::class, ['name'], $payload, $retriedFormId)
             : null;
 
-        if ($earlierPaymentPage !== null) {
-            return $earlierPaymentPage;
+        if ($earlierPaymentStatus !== null) {
+            return $this->paymentStatusPage($earlierPaymentStatus);
         }
 
         return DB::transaction(function () use ($payload, $pendingFormId, $totalCents) {

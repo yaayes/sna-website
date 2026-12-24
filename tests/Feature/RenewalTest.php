@@ -21,6 +21,8 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
+use OnlinePayments\Sdk\Domain\ErrorResponse;
+use OnlinePayments\Sdk\ReferenceException;
 use Tests\TestCase;
 
 class RenewalTest extends TestCase
@@ -416,13 +418,30 @@ class RenewalTest extends TestCase
             $mock->shouldReceive('createHostedCheckout')->twice()->andReturnUsing(fn (): array => [
                 'hosted_checkout_id' => fake()->uuid(), 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
             ]);
-            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new \RuntimeException('Not found'));
+            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new ReferenceException(404, new ErrorResponse));
         });
         $url = $this->member->renewalUrl(2027);
 
         $this->post($url, $this->payload());
         $this->get($url)->assertOk();
         $this->post($url, $this->payload())->assertRedirect('https://payment.example/checkout');
+    }
+
+    public function test_member_cannot_pay_again_while_cawl_does_not_answer(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new \RuntimeException('CAWL is down'));
+        });
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->post($url, $this->payload())->assertRedirect($url);
+        $this->get($url)->assertInertia(fn ($page) => $page->where('renewal.lastPayment', 'unconfirmed'));
+
+        $this->assertSame(1, Payment::count());
     }
 
     // ─── Rules ──────────────────────────────────────────────────────────────────
