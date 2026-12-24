@@ -25,7 +25,7 @@ class FormAccessController extends Controller
     {
         $email = $request->validated('email');
 
-        $hasSubmissions = FormSubmission::where('email', $email)->exists();
+        $hasSubmissions = FormSubmission::query()->forEmail($email)->exists();
 
         if ($hasSubmissions) {
             $token = FormAccessToken::create([
@@ -57,7 +57,7 @@ class FormAccessController extends Controller
         $accessToken->update(['used_at' => now()]);
 
         $submissions = FormSubmission::with('formable')
-            ->where('email', $accessToken->email)
+            ->forEmail($accessToken->email)
             ->latest()
             ->get()
             ->map(fn (FormSubmission $submission) => [

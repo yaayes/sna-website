@@ -46,6 +46,22 @@ class CaptureAuthorisedPaymentsTest extends TestCase
 
     // ─── Happy path ───────────────────────────────────────────────────────────
 
+    public function test_retries_payments_whose_first_capture_failed(): void
+    {
+        $awaitingCapture = Payment::factory()->create(['status' => 'pending', 'status_code' => 5, 'cawl_payment_id' => '9000002_1', 'amount_cents' => 1500]);
+        $unfinished = Payment::factory()->create(['status' => 'pending', 'status_code' => 46, 'cawl_payment_id' => '9000003_1']);
+
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('getPaymentStatus')->once()->with('9000002_1')->andReturn(['status' => 'PENDING_CAPTURE', 'status_code' => 5]);
+            $mock->shouldReceive('capturePayment')->once()->with('9000002_1', 1500);
+        });
+
+        $this->artisan('payments:capture-authorised')->assertSuccessful();
+
+        $this->assertSame('captured', $awaitingCapture->fresh()->status);
+        $this->assertSame('pending', $unfinished->fresh()->status);
+    }
+
     public function test_captures_pending_capture_payments(): void
     {
         $payment = Payment::factory()->create([

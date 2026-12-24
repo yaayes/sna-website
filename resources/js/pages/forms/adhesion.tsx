@@ -9,6 +9,15 @@ type PageProps = {
     membershipFeeCents: number;
     prefillData?: AdhesionFormData & { pending_form_id?: number; coupon_discount_cents?: number } | null;
     defaultCouponCode?: string | null;
+    renewal?: Renewal | null;
+};
+
+/** Set when a member renews from their personal link, instead of joining from the public page. */
+type Renewal = {
+    year: number;
+    memberName: string;
+    submitUrl: string;
+    lastPayment: 'failed' | 'unconfirmed' | 'awaiting_capture' | null;
 };
 
 type AidantData = {
@@ -166,6 +175,14 @@ const emptyAide = (): AideData => ({
     situation_familiale_autre_precisions: '',
 });
 
+/** Complete saved answers with the fields they lack, and replace null by an empty string. */
+const withDefaults = <T extends object>(defaults: T, saved: Partial<T>): T => ({
+    ...defaults,
+    ...Object.fromEntries(
+        Object.entries(saved).map(([key, value]) => [key, value ?? '']),
+    ),
+});
+
 const normalizeDonationInputValue = (value: string): string => {
     const trimmed = value.trim();
 
@@ -186,12 +203,14 @@ function NavButtons({
     step,
     processing,
     isLastStep = false,
+    submitLabel = 'Adherer au SNA',
     onBack,
     onNext,
 }: {
     step: number;
     processing: boolean;
     isLastStep?: boolean;
+    submitLabel?: string;
     onBack: () => void;
     onNext: () => void;
 }) {
@@ -215,7 +234,7 @@ function NavButtons({
                     disabled={processing}
                     className="flex-1 rounded-full bg-sna-teal py-3 text-sm font-bold text-white shadow-xl shadow-sna-teal/30 transition-all hover:-translate-y-0.5 hover:bg-sna-teal-dark disabled:opacity-60 sm:flex-none sm:px-12"
                 >
-                    {processing ? 'Envoi en cours...' : 'Adherer au SNA'}
+                    {processing ? 'Envoi en cours...' : submitLabel}
                 </button>
             ) : (
                 <button
@@ -315,7 +334,7 @@ function AdhesionStepper({
     );
 }
 
-function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { membershipFeeCents: number; prefillData?: AdhesionFormData & { pending_form_id?: number } | null; defaultCouponCode?: string | null }) {
+function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, renewal }: PageProps) {
     const [step, setStep] = useState(0);
     const totalSteps = ADHESION_STEPS.length;
     const [stepErrors, setStepErrors] = useState<Record<string, string>>({});
@@ -335,7 +354,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
     const [couponChecking, setCouponChecking] = useState(false);
 
     const [draftToken, setDraftToken] = useState<string | null>(() => {
-        if (typeof window !== 'undefined') {
+        if (!renewal && typeof window !== 'undefined') {
             return new URLSearchParams(window.location.search).get('draft_token');
         }
         return null;
@@ -415,9 +434,18 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
     useEffect(() => {
         if (prefillData) {
             const { pending_form_id: pfid, coupon_discount_cents: _cdc, ...formFields } = prefillData;
-            const hydratedData = hydrateAideRelationships(formFields);
+            const hydratedData = hydrateAideRelationships(
+                renewal
+                    ? {
+                          ...formFields,
+                          aidants: formFields.aidants.map((aidant) => withDefaults(emptyAidant(), aidant)),
+                          aides: (formFields.aides.length > 0 ? formFields.aides : [emptyAide()]).map((aide) => withDefaults(emptyAide(), aide)),
+                      }
+                    : formFields,
+            );
             setData({ ...hydratedData, draft_token: null, pending_form_id: pfid ?? null });
-            setStep(5);
+            // A renewal starts with a review of last year's answers.
+            setStep(renewal && !renewal.lastPayment ? 0 : 5);
 
             if (prefillData.coupon_code && !(prefillData.coupon_discount_cents && prefillData.coupon_discount_cents > 0)) {
                 checkCoupon(prefillData.coupon_code);
@@ -498,7 +526,9 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
         }
 
         setCouponChecking(true);
-        fetch(forms.adhesion.validateCoupon.url({ query: { code: code.trim().toUpperCase() } }), {
+        const validateCoupon = renewal ? forms.renewal.validateCoupon : forms.adhesion.validateCoupon;
+
+        fetch(validateCoupon.url({ query: { code: code.trim().toUpperCase() } }), {
             headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         })
             .then((res) => res.json())
@@ -729,12 +759,16 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
             setData('don_amount', normalizedDonationAmount);
         }
 
-        submit(forms.adhesion.store(), {
+        submit(renewal ? { url: renewal.submitUrl, method: 'post' } : forms.adhesion.store(), {
             data: {
                 ...data,
                 don_amount: normalizedDonationAmount,
             },
             onSuccess: () => {
+                if (renewal) {
+                    return;
+                }
+
                 trackEvent('form_submit', { form_type: 'adhesion' });
                 reset();
                 setStep(0);
@@ -759,7 +793,10 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
         setStepErrors({});
         const nextStep = Math.min(step + 1, totalSteps - 1);
         setStep(nextStep);
-        saveDraft(nextStep, data, draftToken);
+
+        if (!renewal) {
+            saveDraft(nextStep, data, draftToken);
+        }
     };
 
     const goBack = () => {
@@ -769,11 +806,13 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
 
     const inputCls =
         'w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-900 transition focus:border-sna-teal focus:ring-2 focus:ring-sna-teal/30 focus:outline-none placeholder:text-gray-400';
+    const identityCls = (aidantIndex: number): string =>
+        renewal && aidantIndex === 0 ? `${inputCls} cursor-not-allowed bg-gray-100! text-gray-500!` : inputCls;
     const labelCls = 'mb-1.5 block text-sm font-semibold text-gray-700';
     const sectionTitleCls =
         'mb-6 flex items-center gap-3 border-b border-sna-teal/20 pb-3 text-base font-bold text-sna-teal-dark';
 
-    if (wasSuccessful) {
+    if (wasSuccessful && !renewal) {
         return (
             <div className="space-y-4 rounded-3xl border border-sna-teal/30 bg-sna-teal-light p-12 text-center shadow-lg">
                 <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-sna-teal/10 text-4xl">
@@ -815,6 +854,30 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
 
     return (
         <form onSubmit={handleSubmit}>
+            {renewal?.lastPayment === 'awaiting_capture' && (
+                <p role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    Votre paiement est autorisé, mais il n'est pas encore encaissé. Vous n'avez pas à payer de nouveau :
+                    rechargez cette page dans quelques minutes. Si ce message persiste, contactez-nous.
+                </p>
+            )}
+            {renewal?.lastPayment === 'unconfirmed' && (
+                <p role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    Nous n'avons pas reçu la confirmation de votre paiement. Si vous l'avez validé, patientez quelques
+                    minutes puis rechargez cette page avant de réessayer. Sinon, vos réponses sont conservées : vous
+                    pouvez réessayer ci-dessous.
+                </p>
+            )}
+            {renewal?.lastPayment === 'failed' && (
+                <p role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                    Le paiement n'a pas abouti et votre adhésion n'est pas encore renouvelée. Vos réponses sont
+                    conservées : vous pouvez réessayer ci-dessous.
+                </p>
+            )}
+            {Object.keys(errors).length > 0 && renewal && (
+                <p role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                    {Object.values(errors)[0]}
+                </p>
+            )}
             <AdhesionStepper currentStep={step} totalSteps={totalSteps} />
             {draftSaving && (
                 <p className="mb-3 text-center text-xs text-gray-400">Sauvegarde en cours…</p>
@@ -842,7 +905,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                     <h4 className="text-sm font-bold text-sna-teal-dark">
                                         Aidant {index + 1}
                                     </h4>
-                                    {data.aidants.length > 1 && (
+                                    {data.aidants.length > 1 && !(renewal && index === 0) && (
                                         <button
                                             type="button"
                                             onClick={() => removeAidant(index)}
@@ -852,6 +915,13 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                         </button>
                                     )}
                                 </div>
+
+                                {renewal && index === 0 && (
+                                    <p className="text-xs text-gray-500">
+                                        Votre nom, votre prénom et votre adresse e-mail identifient votre
+                                        adhésion et ne sont pas modifiables ici.
+                                    </p>
+                                )}
 
                                 <div>
                                     <label className={labelCls}>Genre</label>
@@ -898,6 +968,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                         <input
                                             type="text"
                                             value={aidant.nom}
+                                            readOnly={Boolean(renewal) && index === 0}
                                             onChange={(event) =>
                                                 setAidantField(
                                                     index,
@@ -905,7 +976,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                                     event.target.value,
                                                 )
                                             }
-                                            className={inputCls}
+                                            className={identityCls(index)}
                                         />
                                         {(stepErrors[`aidants.${index}.nom`] ||
                                             getError(
@@ -928,6 +999,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                         <input
                                             type="text"
                                             value={aidant.prenom}
+                                            readOnly={Boolean(renewal) && index === 0}
                                             onChange={(event) =>
                                                 setAidantField(
                                                     index,
@@ -935,7 +1007,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                                     event.target.value,
                                                 )
                                             }
-                                            className={inputCls}
+                                            className={identityCls(index)}
                                         />
                                         {(stepErrors[
                                             `aidants.${index}.prenom`
@@ -975,6 +1047,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                         <input
                                             type="email"
                                             value={aidant.email}
+                                            readOnly={Boolean(renewal) && index === 0}
                                             onChange={(event) =>
                                                 setAidantField(
                                                     index,
@@ -982,7 +1055,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                                     event.target.value,
                                                 )
                                             }
-                                            className={inputCls}
+                                            className={identityCls(index)}
                                         />
                                         {(stepErrors[
                                             `aidants.${index}.email`
@@ -2009,7 +2082,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                     onChange={(e) => handleCouponChange(e.target.value)}
                                     disabled={couponStatus?.valid === true}
                                     className={inputCls + ' uppercase disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400'}
-                                    placeholder="Ex: AIDANT2026"
+                                    placeholder={renewal ? undefined : 'Ex: AIDANT2026'}
                                     maxLength={50}
                                 />
                                 {couponStatus?.valid ? (
@@ -2036,6 +2109,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                     {couponStatus.valid ? '✓ ' : '✗ '}{couponStatus.message}
                                 </p>
                             )}
+                            {errors.coupon_code && <p className="text-xs text-red-600">{errors.coupon_code}</p>}
                         </div>
 
                         {/* Payment summary */}
@@ -2088,7 +2162,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                                     </div>
                                     {totalCents > 0 && (
                                         <p className="text-xs text-gray-500 pt-1">
-                                            Vous serez redirigé(e) vers la page de paiement sécurisée après votre adhésion.
+                                            Vous serez redirigé(e) vers la page de paiement sécurisée{renewal ? '.' : ' après votre adhésion.'}
                                         </p>
                                     )}
                                 </div>
@@ -2127,6 +2201,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
                             step={step}
                             processing={processing}
                             isLastStep
+                            submitLabel={renewal ? 'Renouveler mon adhésion' : undefined}
                             onBack={goBack}
                             onNext={goNext}
                         />
@@ -2137,10 +2212,10 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode }: { 
     );
 }
 
-export default function AdhesionPage({ membershipFeeCents, prefillData, defaultCouponCode }: PageProps) {
+export default function AdhesionPage({ membershipFeeCents, prefillData, defaultCouponCode, renewal }: PageProps) {
     return (
         <>
-            <Head title="Adhesion - Syndicat National des Aidants">
+            <Head title={renewal ? `Renouvellement ${renewal.year} - Syndicat National des Aidants` : 'Adhesion - Syndicat National des Aidants'}>
                 <link rel="preconnect" href="https://fonts.bunny.net" />
                 <link
                     href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700"
@@ -2157,22 +2232,23 @@ export default function AdhesionPage({ membershipFeeCents, prefillData, defaultC
 
                     <div className="relative mx-auto max-w-4xl px-6 pt-12 pb-10 text-center">
                         <span className="mb-4 inline-flex items-center gap-2 rounded-full bg-sna-teal/10 px-4 py-1.5 text-sm font-semibold text-sna-teal-dark">
-                            💙 Formulaire d'adhesion des aidants
+                            💙 {renewal ? `Renouvellement d'adhésion ${renewal.year}` : "Formulaire d'adhesion des aidants"}
                         </span>
                         <h1 className="text-3xl font-bold text-gray-800 sm:text-4xl lg:text-5xl">
-                            Rejoignez la voix collective des aidants
+                            {renewal ? `${renewal.memberName}, renouvelez votre adhésion` : 'Rejoignez la voix collective des aidants'}
                         </h1>
                         <p className="mt-4 text-lg leading-relaxed text-gray-500">
-                            Ce formulaire permet de quantifier les aidants,
-                            qualifier leurs realites et renforcer la
-                            representation nationale du SNA.
+                            {renewal
+                                ? `Vos réponses précédentes sont déjà remplies. Vérifiez-les, corrigez ce qui a changé, puis réglez votre cotisation ${renewal.year}.`
+                                : 'Ce formulaire permet de quantifier les aidants, qualifier leurs realites et renforcer la representation nationale du SNA.'}
                         </p>
                     </div>
                 </div>
 
                 <div className="mx-auto max-w-4xl px-6 pb-20">
-                    <AdhesionForm membershipFeeCents={membershipFeeCents} prefillData={prefillData} defaultCouponCode={defaultCouponCode} />
+                    <AdhesionForm membershipFeeCents={membershipFeeCents} prefillData={prefillData} defaultCouponCode={defaultCouponCode} renewal={renewal} />
 
+                    {!renewal && (
                     <p className="mt-8 text-center text-xs text-gray-400">
                         Déjà adhérent(e) ?{' '}
                         <Link
@@ -2182,6 +2258,7 @@ export default function AdhesionPage({ membershipFeeCents, prefillData, defaultC
                             Accéder à mes adhésions
                         </Link>
                     </p>
+                    )}
                 </div>
             </div>
         </>

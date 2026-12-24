@@ -344,6 +344,22 @@ class PaymentControllerTest extends TestCase
         ]);
     }
 
+    public function test_payment_stays_pending_when_the_webhook_capture_fails(): void
+    {
+        $payment = Payment::factory()->create(['merchant_reference' => 'ADH-PENDCAP002', 'status' => 'pending']);
+        $fakeEvent = $this->buildFakeWebhookEvent('ADH-PENDCAP002', '9000002_2', 'PENDING_CAPTURE', 5);
+
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock) use ($fakeEvent): void {
+            $mock->shouldReceive('unmarshalWebhook')->andReturn($fakeEvent);
+            $mock->shouldReceive('capturePayment')->andThrow(new \RuntimeException('Capture failed'));
+        });
+
+        // An error makes CAWL send the event again.
+        $this->postJson('/payment/webhook')->assertServerError();
+
+        $this->assertTrue(Payment::query()->awaitingCapture()->whereKey($payment->id)->exists());
+    }
+
     public function test_webhook_does_not_trigger_capture_for_capture_requested_status(): void
     {
         $payment = Payment::factory()->create([

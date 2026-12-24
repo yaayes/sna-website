@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Actions\RefreshPaymentStatus;
 use App\Actions\SyncAdhesionFormPaymentStatus;
+use App\Http\Controllers\Forms\RenewalController;
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\FormSubmission;
@@ -18,6 +20,7 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 use OnlinePayments\Sdk\Webhooks\SignatureValidationException;
+use Throwable;
 
 class PaymentController extends Controller
 {
@@ -36,27 +39,15 @@ class PaymentController extends Controller
 
         $payment = Payment::where('hosted_checkout_id', $hostedCheckoutId)->firstOrFail();
 
-        // Only query CAWL if we don't already have a final status (idempotence).
-        if ($payment->status === 'pending') {
-            $result = $this->cawlPaymentService->getHostedCheckoutStatus($hostedCheckoutId);
-
-            $payment->update([
-                'status' => $this->mapStatus($result['status'] ?? ''),
-                'cawl_payment_id' => $result['cawl_payment_id'],
-                'status_code' => $result['status_code'],
-                'raw_response' => $result['raw'],
-            ]);
-
-            // PENDING_CAPTURE means the authorisation succeeded but the funds have not yet
-            // been transferred. We must explicitly request capture to collect the money.
-            if (strtoupper($result['status'] ?? '') === 'PENDING_CAPTURE' && $result['cawl_payment_id']) {
-                $this->cawlPaymentService->capturePayment($result['cawl_payment_id'], $payment->amount_cents);
-            }
-
-            $payment->refresh();
-        }
-
         $submission = $payment->formSubmission()->with('formable')->first();
+
+        try {
+            app(RefreshPaymentStatus::class)($payment);
+        } catch (Throwable $exception) {
+            // The renewal page explains where the payment stands. The other forms have no such page.
+            throw_unless($this->isRenewal($submission?->formable), $exception);
+            report($exception);
+        }
 
         if ($submission) {
             (new SyncAdhesionFormPaymentStatus)($submission);
@@ -73,6 +64,10 @@ class PaymentController extends Controller
         // Flash form prefill data so the user can retry with their data intact
         $form = $submission?->formable;
         $formType = $submission?->type;
+
+        if ($this->isRenewal($form)) {
+            return $this->returnToRenewal($form);
+        }
 
         if ($form && $formType) {
             $prefillData = $this->buildPrefillData($formType, $form);
@@ -92,6 +87,27 @@ class PaymentController extends Controller
         }
 
         return Inertia::location(route('forms.adhesion.page'));
+    }
+
+    private function isRenewal(mixed $form): bool
+    {
+        return $form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL;
+    }
+
+    /**
+     * The personal link gives access to the member's answers, so it is only handed back to the
+     * browser that started the payment. The checkout id in the URL is not enough.
+     */
+    private function returnToRenewal(AidantAdhesionForm $form): InertiaResponse|RedirectResponse
+    {
+        if (session(RenewalController::PAYMENT_FORM_SESSION_KEY) === $form->id) {
+            return redirect()->to($form->member->renewalUrl($form->membershipYear()));
+        }
+
+        return Inertia::render('forms/renewal-status', [
+            'seo' => ['robots' => 'noindex, nofollow'],
+            'status' => 'payment_unconfirmed',
+        ]);
     }
 
     /**
@@ -119,7 +135,6 @@ class PaymentController extends Controller
         $paymentId = $payment->getId();
         $statusCode = $payment->getStatusOutput()?->getStatusCode();
         $rawStatus = $payment->getStatus() ?? '';
-        $status = $this->mapStatus($rawStatus);
 
         // Update by cawl_payment_id or hosted_checkout_id from the merchant reference.
         $record = Payment::where('cawl_payment_id', $paymentId)
@@ -127,18 +142,8 @@ class PaymentController extends Controller
             ->first();
 
         if ($record && $record->status !== 'captured') {
-            $record->update([
-                'status' => $status,
-                'cawl_payment_id' => $paymentId,
-                'status_code' => $statusCode,
-            ]);
-
-            // PENDING_CAPTURE means the authorisation succeeded but capture was not yet
-            // triggered (e.g. the customer never reached the returnUrl). Capture now so
-            // the merchant can retrieve the funds.
-            if (strtoupper($rawStatus) === 'PENDING_CAPTURE' && $paymentId) {
-                $this->cawlPaymentService->capturePayment($paymentId, $record->amount_cents);
-            }
+            // The customer may never reach the return page, so the capture is also done here.
+            app(RefreshPaymentStatus::class)->record($record, $rawStatus, $paymentId, $statusCode);
 
             $submission = $record->formSubmission()->with('formable')->first();
 
@@ -167,18 +172,6 @@ class PaymentController extends Controller
         }
     }
 
-    private function mapStatus(string $cawlStatus): string
-    {
-        return match (strtoupper($cawlStatus)) {
-            'CAPTURED', 'PAID' => 'captured',
-            'REJECTED' => 'rejected',
-            'CANCELLED' => 'cancelled',
-            'AUTHORIZATION_REQUESTED', 'PENDING_CAPTURE', 'CAPTURE_REQUESTED' => 'authorized',
-            'CREATED', 'REDIRECTED' => 'pending',
-            default => 'pending',
-        };
-    }
-
     private function buildPrefillData(string $formType, mixed $form): ?array
     {
         return match ($formType) {
@@ -197,35 +190,7 @@ class PaymentController extends Controller
 
     private function buildAdhesionPrefillData(AidantAdhesionForm $form): array
     {
-        return [
-            'aidants' => $form->aidants ?? [],
-            'aides' => $form->aides ?? [],
-            'aide_tranche_age' => $form->aide_tranche_age ?? '',
-            'aide_age' => $form->aide_age ?? '',
-            'type_situation' => $form->type_situation ?? [],
-            'type_situation_autre_precisions' => $form->type_situation_autre_precisions ?? '',
-            'reconnaissance_administrative' => $form->reconnaissance_administrative ?? '',
-            'aide_genre' => $form->aide_genre ?? '',
-            'scolarisation' => $form->scolarisation ?? '',
-            'scolarisation_autre_precisions' => $form->scolarisation_autre_precisions ?? '',
-            'situation_adulte' => $form->situation_adulte ?? '',
-            'situation_adulte_autre_precisions' => $form->situation_adulte_autre_precisions ?? '',
-            'lieu_habitation' => $form->lieu_habitation ?? '',
-            'lieu_habitation_autre_precisions' => $form->lieu_habitation_autre_precisions ?? '',
-            'impacts' => $form->impacts ?? [],
-            'impacts_autre_precisions' => $form->impacts_autre_precisions ?? '',
-            'situation_professionnelle' => $form->situation_professionnelle ?? '',
-            'expression_libre' => $form->expression_libre ?? '',
-            'soutient_sna' => (bool) $form->soutient_sna,
-            'wants_info' => (bool) $form->wants_info,
-            'declaration_honneur' => (bool) $form->declaration_honneur,
-            'consents_rgpd' => (bool) $form->consents_rgpd,
-            'don_amount' => $form->don_amount_cents !== null && $form->don_amount_cents > 0
-                ? number_format($form->don_amount_cents / 100, 2, '.', '')
-                : '',
-            'coupon_code' => $form->coupon_code ?? '',
-            'coupon_discount_cents' => $this->couponDiscountOnRetry($form),
-        ];
+        return [...$form->toFormData(), 'coupon_discount_cents' => $this->couponDiscountOnRetry($form)];
     }
 
     /**

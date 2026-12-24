@@ -94,7 +94,10 @@
         @inertiaHead
 
         @php
-            $gtmContainerId = \App\Models\AppSetting::get('gtm_container_id');
+            // Pages opened from a personal link are not tracked: their URL gives access to personal data.
+            $gtmContainerId = ($page['props']['withoutAnalytics'] ?? false)
+                ? null
+                : \App\Models\AppSetting::get('gtm_container_id');
         @endphp
 
         @if($gtmContainerId)

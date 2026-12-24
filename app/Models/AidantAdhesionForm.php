@@ -143,6 +143,44 @@ class AidantAdhesionForm extends Model
         $query->whereHas('membership', fn (Builder $membership) => $membership->where('year', $year));
     }
 
+    /**
+     * The form's answers as the adhesion page expects them.
+     *
+     * @return array<string, mixed>
+     */
+    public function toFormData(): array
+    {
+        return [
+            'aidants' => $this->aidants ?? [],
+            'aides' => $this->aides ?? [],
+            'aide_tranche_age' => $this->aide_tranche_age ?? '',
+            'aide_age' => $this->aide_age ?? '',
+            'type_situation' => $this->type_situation ?? [],
+            'type_situation_autre_precisions' => $this->type_situation_autre_precisions ?? '',
+            'reconnaissance_administrative' => $this->reconnaissance_administrative ?? '',
+            'aide_genre' => $this->aide_genre ?? '',
+            'scolarisation' => $this->scolarisation ?? '',
+            'scolarisation_autre_precisions' => $this->scolarisation_autre_precisions ?? '',
+            'situation_adulte' => $this->situation_adulte ?? '',
+            'situation_adulte_autre_precisions' => $this->situation_adulte_autre_precisions ?? '',
+            'lieu_habitation' => $this->lieu_habitation ?? '',
+            'lieu_habitation_autre_precisions' => $this->lieu_habitation_autre_precisions ?? '',
+            'impacts' => $this->impacts ?? [],
+            'impacts_autre_precisions' => $this->impacts_autre_precisions ?? '',
+            'situation_professionnelle' => $this->situation_professionnelle ?? '',
+            'expression_libre' => $this->expression_libre ?? '',
+            'soutient_sna' => (bool) $this->soutient_sna,
+            'wants_info' => (bool) $this->wants_info,
+            'declaration_honneur' => (bool) $this->declaration_honneur,
+            'consents_rgpd' => (bool) $this->consents_rgpd,
+            'don_amount' => $this->don_amount_cents !== null && $this->don_amount_cents > 0
+                ? number_format($this->don_amount_cents / 100, 2, '.', '')
+                : '',
+            'coupon_code' => $this->coupon_code ?? '',
+            'coupon_discount_cents' => $this->coupon_discount_cents ?? 0,
+        ];
+    }
+
     public function submission(): MorphOne
     {
         return $this->morphOne(FormSubmission::class, 'formable');

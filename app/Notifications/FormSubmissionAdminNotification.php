@@ -2,6 +2,7 @@
 
 namespace App\Notifications;
 
+use App\Models\AidantAdhesionForm;
 use App\Models\FormSubmission;
 use App\Models\Payment;
 use Illuminate\Bus\Queueable;
@@ -28,7 +29,7 @@ class FormSubmissionAdminNotification extends Notification implements ShouldQueu
             ->replyTo($this->submission->email)
             ->subject('Nouvelle soumission de formulaire SNA')
             ->view('emails.form-submission-admin', [
-                'formTypeLabel' => $this->getFormTypeLabel($this->submission->type),
+                'formTypeLabel' => $this->isRenewal() ? "Renouvellement d'adhésion" : $this->getFormTypeLabel($this->submission->type),
                 'submitterEmail' => $this->submission->email,
                 'submissionDate' => $this->submission->created_at->format('d/m/Y à H:i'),
                 'paymentInfo' => $this->getPaymentInfo(),
@@ -41,7 +42,7 @@ class FormSubmissionAdminNotification extends Notification implements ShouldQueu
      */
     private function getPaymentInfo(): ?array
     {
-        $payment = $this->submission->payments()->latest('id')->first();
+        $payment = $this->submission->payments()->whereIn('status', ['captured', 'authorized'])->latest('id')->first();
 
         if (! $payment instanceof Payment) {
             return null;
@@ -82,6 +83,13 @@ class FormSubmissionAdminNotification extends Notification implements ShouldQueu
             'rejoindre_sna' => 'rejoindre-sna/'.$id,
             default => 'dashboard',
         };
+    }
+
+    private function isRenewal(): bool
+    {
+        $form = $this->submission->formable;
+
+        return $form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL;
     }
 
     private function getFormTypeLabel(string $type): string

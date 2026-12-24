@@ -6,6 +6,8 @@ use Database\Factories\MemberFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
 /**
@@ -45,6 +47,38 @@ class Member extends Model
             ->latest('created_at')
             ->latest('id')
             ->first();
+    }
+
+    public function hasMembershipFor(int $year): bool
+    {
+        return $this->memberships()->where('year', $year)->exists();
+    }
+
+    /**
+     * The member's unpaid renewal for a year, resumed instead of starting another one.
+     */
+    public function pendingRenewal(int $year): ?AidantAdhesionForm
+    {
+        return $this->adhesionForms()
+            ->where('kind', AidantAdhesionForm::KIND_RENEWAL)
+            ->where('membership_year', $year)
+            ->where('status', AidantAdhesionForm::STATUS_PENDING_PAYMENT)
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * The member's personal link to renew for a year, valid until the end of that year. The
+     * signature leaves out the domain, so the link works with or without "www".
+     */
+    public function renewalUrl(int $year): string
+    {
+        return url(URL::temporarySignedRoute(
+            'forms.renewal.page',
+            Carbon::create($year, 12, 31, 23, 59, 59, 'Europe/Paris'),
+            ['member' => $this->id, 'year' => $year],
+            absolute: false,
+        ));
     }
 
     public static function normalizeEmail(?string $email): string
