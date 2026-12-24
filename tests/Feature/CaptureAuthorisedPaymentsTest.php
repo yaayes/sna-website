@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\AidantAdhesionForm;
+use App\Models\FormSubmission;
 use App\Models\Payment;
 use App\Services\CawlPaymentService;
 use Illuminate\Console\Scheduling\Event;
@@ -50,7 +52,7 @@ class CaptureAuthorisedPaymentsTest extends TestCase
 
     public function test_retries_payments_whose_first_capture_failed(): void
     {
-        $awaitingCapture = Payment::factory()->create(['status' => 'pending', 'status_code' => 5, 'cawl_payment_id' => '9000002_1', 'amount_cents' => 1500]);
+        $awaitingCapture = Payment::factory()->create(['status' => 'pending', 'status_code' => 5, 'cawl_payment_id' => '9000002_1', 'amount_cents' => 1500, 'updated_at' => now()->subHour()]);
         $unfinished = Payment::factory()->create(['status' => 'pending', 'status_code' => 46, 'cawl_payment_id' => '9000003_1']);
 
         $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
@@ -62,6 +64,65 @@ class CaptureAuthorisedPaymentsTest extends TestCase
 
         $this->assertSame('captured', $awaitingCapture->fresh()->status);
         $this->assertSame('pending', $unfinished->fresh()->status);
+    }
+
+    public function test_payment_being_captured_elsewhere_is_left_alone(): void
+    {
+        Payment::factory()->create(['status' => 'pending', 'status_code' => 5, 'cawl_payment_id' => '9000002_1', 'updated_at' => now()->subMinutes(2)]);
+
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldNotReceive('getPaymentStatus');
+            $mock->shouldNotReceive('capturePayment');
+        });
+
+        $this->artisan('payments:capture-authorised')->assertSuccessful();
+    }
+
+    public function test_submission_already_paid_is_not_charged_twice(): void
+    {
+        $awaitingCapture = Payment::factory()->create(['status' => 'pending', 'status_code' => 5, 'cawl_payment_id' => '9000002_1', 'updated_at' => now()->subHour()]);
+        Payment::factory()->captured()->create(['form_submission_id' => $awaitingCapture->form_submission_id]);
+
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('getPaymentStatus')->once()->andReturn(['status' => 'PENDING_CAPTURE', 'status_code' => 5]);
+            $mock->shouldNotReceive('capturePayment');
+        });
+
+        $this->artisan('payments:capture-authorised')->assertSuccessful();
+
+        $this->assertSame('pending', $awaitingCapture->fresh()->status);
+    }
+
+    public function test_only_one_of_two_authorised_payments_is_captured(): void
+    {
+        $first = Payment::factory()->create(['status' => 'authorized', 'cawl_payment_id' => '9000002_1', 'amount_cents' => 1500]);
+        $second = Payment::factory()->create(['status' => 'authorized', 'cawl_payment_id' => '9000003_1', 'form_submission_id' => $first->form_submission_id]);
+
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('getPaymentStatus')->twice()->andReturn(['status' => 'PENDING_CAPTURE', 'status_code' => 5]);
+            $mock->shouldReceive('capturePayment')->once()->with('9000002_1', 1500);
+        });
+
+        $this->artisan('payments:capture-authorised')->assertSuccessful();
+
+        $this->assertSame('captured', $first->fresh()->status);
+        $this->assertSame('authorized', $second->fresh()->status);
+    }
+
+    public function test_renewals_option_leaves_the_other_forms_out(): void
+    {
+        foreach ([AidantAdhesionForm::KIND_RENEWAL => '9000002_1', AidantAdhesionForm::KIND_ADHESION => '9000003_1'] as $kind => $cawlPaymentId) {
+            $form = AidantAdhesionForm::factory()->pendingPayment()->create(['kind' => $kind]);
+            $submission = FormSubmission::factory()->create(['formable_type' => AidantAdhesionForm::class, 'formable_id' => $form->id]);
+            Payment::factory()->create(['form_submission_id' => $submission->id, 'status' => 'pending', 'status_code' => 5, 'cawl_payment_id' => $cawlPaymentId, 'amount_cents' => 1500, 'updated_at' => now()->subHour()]);
+        }
+
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('getPaymentStatus')->once()->with('9000002_1')->andReturn(['status' => 'PENDING_CAPTURE', 'status_code' => 5]);
+            $mock->shouldReceive('capturePayment')->once()->with('9000002_1', 1500);
+        });
+
+        $this->artisan('payments:capture-authorised --renewals')->assertSuccessful();
     }
 
     public function test_captures_pending_capture_payments(): void
@@ -259,10 +320,10 @@ class CaptureAuthorisedPaymentsTest extends TestCase
             ->assertSuccessful();
     }
 
-    public function test_captures_are_tried_again_every_hour(): void
+    public function test_renewal_captures_are_tried_again_every_hour(): void
     {
         $event = collect(app(Schedule::class)->events())
-            ->first(fn (Event $event): bool => str_contains((string) $event->command, 'payments:capture-authorised'));
+            ->first(fn (Event $event): bool => str_contains((string) $event->command, 'payments:capture-authorised --renewals'));
 
         $this->assertSame('0 * * * *', $event?->expression);
     }

@@ -169,6 +169,16 @@ class SendRenewalEmailsCommandTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_an_option_typed_without_a_value_does_not_start_the_campaign(): void
+    {
+        $this->member('marie@exemple.fr');
+
+        $this->artisan('app:send-renewal-emails 2027 --email')->assertExitCode(2);
+        $this->artisan('app:send-renewal-emails 2027 --limit')->assertExitCode(2);
+
+        Notification::assertNothingSent();
+    }
+
     // ─── Email ──────────────────────────────────────────────────────────────────
 
     public function test_email_shows_the_price_and_a_working_personal_link(): void

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\SyncAdhesionFormPaymentStatus;
+use App\Models\AidantAdhesionForm;
 use App\Models\Payment;
 use App\Services\CawlPaymentService;
 use Illuminate\Console\Command;
@@ -12,7 +13,11 @@ use Throwable;
 
 class CaptureAuthorisedPayments extends Command
 {
+    /** A payment touched more recently may be being captured by the return page or the webhook. */
+    private const MINUTES_BEFORE_RETRY = 10;
+
     protected $signature = 'payments:capture-authorised
+                            {--renewals : Only process the payments of membership renewals}
                             {--dry-run : List what would be captured without making any API calls}
                             {--chunk=50 : Number of payments to process per batch}';
 
@@ -29,7 +34,17 @@ class CaptureAuthorisedPayments extends Command
         $chunk = (int) $this->option('chunk');
 
         $query = Payment::query()
-            ->where(fn (Builder $query) => $query->where('status', 'authorized')->orWhere(fn (Builder $query) => $query->awaitingCapture()))
+            ->where(fn (Builder $query) => $query->where('status', 'authorized')->orWhere(fn (Builder $query) => $query
+                ->awaitingCapture()
+                ->where('updated_at', '<=', now()->subMinutes(self::MINUTES_BEFORE_RETRY))))
+            ->when($this->option('renewals'), fn (Builder $query) => $query->whereHas(
+                'formSubmission',
+                fn (Builder $submission) => $submission->whereHasMorph(
+                    'formable',
+                    AidantAdhesionForm::class,
+                    fn (Builder $form) => $form->where('kind', AidantAdhesionForm::KIND_RENEWAL),
+                ),
+            ))
             ->whereNotNull('cawl_payment_id')
             ->orderBy('created_at');
 
@@ -142,6 +157,18 @@ class CaptureAuthorisedPayments extends Command
                 return;
             }
 
+            if ($this->isPaidOtherwise($payment)) {
+                $skipped++;
+                $this->newLine();
+                $this->warn(sprintf(
+                    '  Payment %s (%s): not captured, its submission was already paid by another payment.',
+                    $payment->id,
+                    $payment->merchant_reference,
+                ));
+
+                return;
+            }
+
             $this->cawlPaymentService->capturePayment($payment->cawl_payment_id, $payment->amount_cents);
             $payment->update(['status' => 'captured', 'status_code' => $result['status_code']]);
             $this->settleSubmission($payment, $wasAwaitingCapture);
@@ -156,6 +183,19 @@ class CaptureAuthorisedPayments extends Command
                 $e->getMessage(),
             ));
         }
+    }
+
+    /**
+     * Whether the customer paid the same submission with another payment, so that capturing this
+     * one would charge them twice. Of two authorised payments, the first one captured wins.
+     */
+    private function isPaidOtherwise(Payment $payment): bool
+    {
+        return Payment::query()
+            ->where('form_submission_id', $payment->form_submission_id)
+            ->whereKeyNot($payment->id)
+            ->whereIn('status', $payment->status === 'pending' ? ['captured', 'authorized'] : ['captured'])
+            ->exists();
     }
 
     /**

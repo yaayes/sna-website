@@ -45,6 +45,16 @@ class SendRenewalEmails extends Command
             return self::INVALID;
         }
 
+        // Typed without a value, e.g. from an unset shell variable, an option looks the same as if it
+        // was left out, which would start the whole campaign.
+        foreach (['email', 'limit'] as $option) {
+            if ($this->option($option) === null && $this->input->hasParameterOption("--{$option}")) {
+                $this->error("--{$option} needs a value.");
+
+                return self::INVALID;
+            }
+        }
+
         $coupon = Coupon::validSentInEmail();
 
         if ($coupon === null && ! $this->option('without-coupon')) {
@@ -53,7 +63,6 @@ class SendRenewalEmails extends Command
             return self::FAILURE;
         }
 
-        // An empty value, e.g. from an unset shell variable, must not start the whole campaign.
         if ($this->option('email') !== null) {
             return $this->sendTest($year, (string) $this->option('email'));
         }

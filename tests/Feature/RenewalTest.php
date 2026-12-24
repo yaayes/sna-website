@@ -355,8 +355,9 @@ class RenewalTest extends TestCase
 
         $this->post($this->member->renewalUrl(2027), $this->payload());
         Payment::sole()->update(['cawl_payment_id' => '9000030_1', 'status_code' => 5]);
+        $this->travel(15)->minutes();
 
-        $this->artisan('payments:capture-authorised')->assertSuccessful();
+        $this->artisan('payments:capture-authorised --renewals')->assertSuccessful();
 
         $this->assertTrue($this->member->hasMembershipFor(2027));
         Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
