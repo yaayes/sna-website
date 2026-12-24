@@ -2,13 +2,13 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import CouponDefaultOptions from '@/components/coupon-default-options';
 import CouponScopeSelect from '@/components/coupon-scope-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
-import { COUPON_SCOPE_DEFAULT_HINTS } from '@/lib/coupon-scope';
 import type { CouponScope } from '@/lib/coupon-scope';
 import admin from '@/routes/admin';
 import type { BreadcrumbItem } from '@/types';
@@ -56,10 +56,10 @@ export default function CouponCreatePage() {
         scope: 'adhesion' as CouponScope,
         description: '',
         discount_euros: '20.00',
-        max_uses: '',
         expires_at: '',
         is_active: true,
         is_default: false,
+        is_sent_in_email: false,
     });
     const [isDatePopoverOpen, setDatePopoverOpen] = useState(false);
 
@@ -116,32 +116,17 @@ export default function CouponCreatePage() {
                             {errors.description && <p className="text-xs text-red-600">{errors.description}</p>}
                         </div>
 
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label htmlFor="discount_euros">Réduction (€) *</Label>
-                                <Input
-                                    id="discount_euros"
-                                    type="number"
-                                    min="0.01"
-                                    step="0.01"
-                                    value={data.discount_euros}
-                                    onChange={(e) => setData('discount_euros', e.target.value)}
-                                />
-                                {errors.discount_euros && <p className="text-xs text-red-600">{errors.discount_euros}</p>}
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="max_uses">Nb max d'utilisations (vide = illimité)</Label>
-                                <Input
-                                    id="max_uses"
-                                    type="number"
-                                    min="1"
-                                    value={data.max_uses}
-                                    onChange={(e) => setData('max_uses', e.target.value)}
-                                    placeholder="Illimité"
-                                />
-                                {errors.max_uses && <p className="text-xs text-red-600">{errors.max_uses}</p>}
-                            </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="discount_euros">Réduction (€) *</Label>
+                            <Input
+                                id="discount_euros"
+                                type="number"
+                                min="0.01"
+                                step="0.01"
+                                value={data.discount_euros}
+                                onChange={(e) => setData('discount_euros', e.target.value)}
+                            />
+                            {errors.discount_euros && <p className="text-xs text-red-600">{errors.discount_euros}</p>}
                         </div>
 
                         <div className="space-y-2">
@@ -191,18 +176,13 @@ export default function CouponCreatePage() {
                             Coupon actif
                         </label>
 
-                        <label className="flex items-center gap-2 text-sm">
-                            <input
-                                type="checkbox"
-                                checked={data.is_default}
-                                onChange={(e) => setData('is_default', e.target.checked)}
-                                className="h-4 w-4 rounded"
-                            />
-                            <span>
-                                Coupon par défaut{' '}
-                                <span className="text-muted-foreground">({COUPON_SCOPE_DEFAULT_HINTS[data.scope]})</span>
-                            </span>
-                        </label>
+                        <CouponDefaultOptions
+                            scope={data.scope}
+                            isDefault={data.is_default}
+                            isSentInEmail={data.is_sent_in_email}
+                            onDefaultChange={(checked) => setData('is_default', checked)}
+                            onSentInEmailChange={(checked) => setData('is_sent_in_email', checked)}
+                        />
                     </div>
 
                     <div className="flex gap-3">

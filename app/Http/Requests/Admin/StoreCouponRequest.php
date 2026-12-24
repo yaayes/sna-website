@@ -20,10 +20,10 @@ class StoreCouponRequest extends FormRequest
             'scope' => ['required', Rule::in(Coupon::SCOPES)],
             'description' => ['nullable', 'string', 'max:255'],
             'discount_euros' => ['required', 'numeric', 'min:0.01', 'max:999999'],
-            'max_uses' => ['nullable', 'integer', 'min:1'],
             'expires_at' => ['nullable', 'date', 'after:today'],
             'is_active' => ['boolean'],
             'is_default' => ['boolean'],
+            'is_sent_in_email' => ['boolean'],
         ];
     }
 

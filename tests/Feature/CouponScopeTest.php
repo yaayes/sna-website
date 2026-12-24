@@ -156,6 +156,70 @@ class CouponScopeTest extends TestCase
         $this->assertTrue($coupon->fresh()->is_default);
     }
 
+    public function test_default_and_sent_in_email_are_set_independently(): void
+    {
+        $defaultCoupon = Coupon::factory()->forRenewal()->asDefault()->create();
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)
+            ->post(route('admin.coupons.store'), $this->couponPayload(['scope' => 'renewal', 'is_sent_in_email' => true]))
+            ->assertSessionHasNoErrors();
+
+        $emailCoupon = Coupon::where('code', 'RENOUV10')->sole();
+        $this->assertTrue($emailCoupon->is_sent_in_email);
+        $this->assertFalse($emailCoupon->is_default);
+        $this->assertTrue($defaultCoupon->fresh()->is_default);
+        $this->assertFalse($defaultCoupon->fresh()->is_sent_in_email);
+
+        $this->actingAs($admin)->get(route('admin.coupons.edit', $emailCoupon))
+            ->assertInertia(fn ($page) => $page->where('coupon.is_sent_in_email', true)->where('coupon.is_default', false));
+    }
+
+    public function test_only_one_renewal_coupon_is_sent_in_emails(): void
+    {
+        $first = Coupon::factory()->forRenewal()->sentInEmail()->create();
+        $second = Coupon::factory()->forRenewal()->create(['code' => 'RENOUV10']);
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)
+            ->put(route('admin.coupons.update', $second), $this->couponPayload(['is_sent_in_email' => true]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse($first->fresh()->is_sent_in_email);
+        $this->assertTrue($second->fresh()->is_sent_in_email);
+
+        $this->actingAs($admin)
+            ->post(route('admin.coupons.store'), $this->couponPayload(['code' => 'RENOUV15', 'scope' => 'renewal', 'is_sent_in_email' => true]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('RENOUV15', Coupon::where('is_sent_in_email', true)->sole()->code);
+    }
+
+    public function test_adhesion_coupons_are_never_sent_in_emails(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $payload = $this->couponPayload(['is_sent_in_email' => true]);
+
+        $this->actingAs($admin)->post(route('admin.coupons.store'), $payload)->assertSessionHasNoErrors();
+        $coupon = Coupon::sole();
+        $this->assertFalse($coupon->is_sent_in_email);
+
+        $this->actingAs($admin)->put(route('admin.coupons.update', $coupon), $payload)->assertSessionHasNoErrors();
+        $this->assertFalse($coupon->fresh()->is_sent_in_email);
+    }
+
+    public function test_usage_limit_can_no_longer_be_set_and_existing_limits_are_kept(): void
+    {
+        $limited = Coupon::factory()->create(['code' => 'LIMITE', 'max_uses' => 5]);
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->post(route('admin.coupons.store'), $this->couponPayload(['max_uses' => 3]));
+        $this->actingAs($admin)->put(route('admin.coupons.update', $limited), $this->couponPayload(['code' => 'LIMITE', 'max_uses' => 3]));
+
+        $this->assertNull(Coupon::where('code', 'RENOUV10')->sole()->max_uses);
+        $this->assertSame(5, $limited->fresh()->max_uses);
+    }
+
     public function test_scope_cannot_be_changed_after_creation(): void
     {
         $adhesionDefault = Coupon::factory()->asDefault()->create();
@@ -203,10 +267,10 @@ class CouponScopeTest extends TestCase
             'scope' => 'adhesion',
             'description' => 'Renouvellement 2027',
             'discount_euros' => '10.00',
-            'max_uses' => null,
             'expires_at' => null,
             'is_active' => true,
             'is_default' => false,
+            'is_sent_in_email' => false,
         ], $overrides);
     }
 
