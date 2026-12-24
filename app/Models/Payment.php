@@ -62,6 +62,11 @@ class Payment extends Model
         $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES);
     }
 
+    public function isAwaitingCapture(): bool
+    {
+        return $this->status === 'pending' && in_array($this->status_code, self::PENDING_CAPTURE_CODES, true);
+    }
+
     public function isFailed(): bool
     {
         return in_array($this->status, ['rejected', 'cancelled', 'failed']);

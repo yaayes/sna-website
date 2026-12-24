@@ -3,8 +3,7 @@
 namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
-use App\Actions\RefreshPaymentStatus;
-use App\Actions\SyncAdhesionFormPaymentStatus;
+use App\Actions\RefreshPendingPayments;
 use App\Actions\SyncAdhesionMembership;
 use App\Concerns\HandlesAdhesionSubmissions;
 use App\Http\Controllers\Controller;
@@ -19,7 +18,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
-use Throwable;
 
 /**
  * Yearly renewal of a membership, opened from the member's personal signed link.
@@ -153,19 +151,8 @@ class RenewalController extends Controller
     {
         $submission = $member->pendingRenewal($year)?->submission;
 
-        foreach ($submission?->payments()->where('status', 'pending')->get() ?? [] as $payment) {
-            try {
-                app(RefreshPaymentStatus::class)($payment);
-            } catch (Throwable $exception) {
-                // CAWL forgets old checkouts, which must not prevent the member from renewing.
-                report($exception);
-                $payment->refresh();
-            }
-
-            if ($payment->isSuccessful()) {
-                (new SyncAdhesionFormPaymentStatus)($submission);
-                (new NotifyOnFormSubmissionCreated)($submission);
-            }
+        if ($submission) {
+            app(RefreshPendingPayments::class)($submission->payments()->getQuery());
         }
     }
 

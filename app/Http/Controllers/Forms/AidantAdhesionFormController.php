@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Forms;
 use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\SyncAdhesionMembership;
 use App\Concerns\HandlesAdhesionSubmissions;
+use App\Concerns\PreventsDoublePayments;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Forms\SaveAidantAdhesionDraftRequest;
 use App\Http\Requests\Forms\StoreAidantAdhesionFormRequest;
@@ -22,7 +23,7 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class AidantAdhesionFormController extends Controller
 {
-    use HandlesAdhesionSubmissions;
+    use HandlesAdhesionSubmissions, PreventsDoublePayments;
 
     private const PAYMENT_FORM_SESSION_KEY = 'adhesion_payment_form_id';
 
@@ -131,7 +132,7 @@ class AidantAdhesionFormController extends Controller
         ]);
     }
 
-    public function store(StoreAidantAdhesionFormRequest $request): RedirectResponse|SymfonyResponse
+    public function store(StoreAidantAdhesionFormRequest $request): RedirectResponse|Response|SymfonyResponse
     {
         $validated = $request->validated();
         $reusableForm = $this->findReusableForm(
@@ -171,6 +172,14 @@ class AidantAdhesionFormController extends Controller
 
         $membershipFeeDueCents = max(0, (int) config('cawl.membership_fee_cents') - $couponDiscountCents);
         $totalCents = $membershipFeeDueCents + ($donAmountCents ?? 0);
+
+        $earlierPaymentPage = $totalCents > 0
+            ? $this->earlierPaymentPage(AidantAdhesionForm::class, ['prenom', 'nom'], $payload, $reusableForm?->id)
+            : null;
+
+        if ($earlierPaymentPage !== null) {
+            return $earlierPaymentPage;
+        }
 
         // The adhesion only counts once its membership fee is paid. When a coupon covers the
         // whole fee, the adhesion is complete even if the optional donation payment fails.

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Concerns\PreventsDoublePayments;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StorePartenaireFormRequest;
 use App\Models\FormSubmission;
@@ -20,6 +21,8 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class PartenaireFormController extends Controller
 {
+    use PreventsDoublePayments;
+
     public function show(): Response
     {
         return Inertia::render('forms/partenaire', [
@@ -29,7 +32,7 @@ class PartenaireFormController extends Controller
         ]);
     }
 
-    public function store(StorePartenaireFormRequest $request): RedirectResponse|SymfonyResponse
+    public function store(StorePartenaireFormRequest $request): RedirectResponse|Response|SymfonyResponse
     {
         $validated = $request->validated();
         $pendingFormId = $validated['pending_form_id'] ?? null;
@@ -41,6 +44,17 @@ class PartenaireFormController extends Controller
 
         $membershipFeeCents = (int) config('cawl.partenaire_fee_cents');
         $totalCents = $membershipFeeCents + ($donAmountCents ?? 0);
+
+        $retriedFormId = $pendingFormId
+            ? PartenaireForm::whereKey($pendingFormId)->where('email', $validated['email'])->value('id')
+            : null;
+        $earlierPaymentPage = $totalCents > 0
+            ? $this->earlierPaymentPage(PartenaireForm::class, ['organisation_name'], $validated, $retriedFormId)
+            : null;
+
+        if ($earlierPaymentPage !== null) {
+            return $earlierPaymentPage;
+        }
 
         return DB::transaction(function () use ($validated, $pendingFormId, $attachments, $totalCents) {
             if ($pendingFormId) {
