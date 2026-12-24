@@ -25,7 +25,7 @@ class SendRenewalEmailsCommandTest extends TestCase
         $this->travelTo('2026-12-28 10:00');
         Notification::fake();
         config(['cawl.membership_fee_cents' => 2000]);
-        Coupon::factory()->forRenewal()->asDefault()->create(['code' => 'RENOUV10', 'discount_cents' => 1000]);
+        Coupon::factory()->forRenewal()->asDefault()->sentInEmail()->create(['code' => 'RENOUV10', 'discount_cents' => 1000]);
     }
 
     // ─── Campaign ───────────────────────────────────────────────────────────────
@@ -89,6 +89,16 @@ class SendRenewalEmailsCommandTest extends TestCase
 
         $this->send(1, ['--without-coupon' => true]);
         $this->assertSame(['marie@exemple.fr'], $this->emailedAddresses());
+    }
+
+    public function test_default_coupon_alone_is_not_enough_for_the_campaign(): void
+    {
+        $this->member('marie@exemple.fr');
+        Coupon::query()->update(['is_sent_in_email' => false]);
+
+        $this->artisan('app:send-renewal-emails', ['year' => 2027])->assertFailed();
+
+        Notification::assertNothingSent();
     }
 
     public function test_invalid_arguments_are_refused(): void
@@ -174,11 +184,30 @@ class SendRenewalEmailsCommandTest extends TestCase
         $this->assertStringContainsString('RENOUV10', $html);
         $this->assertStringContainsString('−10 €', $html);
         $this->assertStringContainsString('31 janvier 2027', $html);
+        $this->assertStringContainsString('appliquée automatiquement', $html);
 
         preg_match('/href="([^"]+)" class="cta-button"/', $html, $matches);
         $this->get(html_entity_decode($matches[1]))
             ->assertOk()
             ->assertInertia(fn ($page) => $page->component('forms/adhesion')->where('renewal.year', 2027));
+    }
+
+    public function test_email_asks_to_type_a_coupon_that_the_page_does_not_apply(): void
+    {
+        Coupon::query()->update(['is_default' => false]);
+        $email = new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027);
+
+        $html = (string) $email->toMail(new AnonymousNotifiable)->render();
+        $this->assertStringContainsString('saisissez le code <strong>RENOUV10</strong>', $html);
+        $this->assertStringNotContainsString('appliquée automatiquement', $html);
+        $this->assertStringNotContainsString('à la place', $html);
+
+        Coupon::factory()->forRenewal()->asDefault()->create(['code' => 'AUTRE5', 'discount_cents' => 500]);
+
+        $html = (string) $email->toMail(new AnonymousNotifiable)->render();
+        $this->assertStringContainsString('à la place de celui qui y figure déjà', $html);
+        $this->assertStringContainsString('−10 €', $html);
+        $this->assertStringNotContainsString('AUTRE5', $html);
     }
 
     public function test_email_without_coupon_shows_the_full_price_only(): void

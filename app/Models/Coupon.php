@@ -61,6 +61,17 @@ class Coupon extends Model
     }
 
     /**
+     * The coupon to include in renewal emails, only if it is currently valid. It is not
+     * necessarily the default one, which the renewal page applies by itself.
+     */
+    public static function validSentInEmail(): ?self
+    {
+        $coupon = self::where('is_sent_in_email', true)->where('scope', self::SCOPE_RENEWAL)->first();
+
+        return $coupon?->isValid() ? $coupon : null;
+    }
+
+    /**
      * Find a coupon by code that is currently valid for the given scope, otherwise null.
      */
     public static function findValidForScope(?string $code, string $scope): ?self

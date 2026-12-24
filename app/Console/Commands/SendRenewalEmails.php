@@ -22,7 +22,7 @@ class SendRenewalEmails extends Command
                             {--email= : Test: send only to the member with this address, without recording it}
                             {--limit= : Email at most this many members}
                             {--per-minute=30 : How many emails to send per minute}
-                            {--without-coupon : Allow sending when there is no valid default renewal coupon}
+                            {--without-coupon : Allow sending when no valid renewal coupon is marked "Envoyé par email"}
                             {--dry-run : Show what would be sent without sending anything}';
 
     protected $description = 'Email last year\'s members their personal link to renew their membership';
@@ -45,10 +45,10 @@ class SendRenewalEmails extends Command
             return self::INVALID;
         }
 
-        $coupon = Coupon::validDefault(Coupon::SCOPE_RENEWAL);
+        $coupon = Coupon::validSentInEmail();
 
         if ($coupon === null && ! $this->option('without-coupon')) {
-            $this->error('There is no valid default renewal coupon. Create it in the admin, or use --without-coupon to announce the full price.');
+            $this->error('No valid renewal coupon is marked "Envoyé par email". Set one in the admin, or use --without-coupon to announce the full price.');
 
             return self::FAILURE;
         }
@@ -67,6 +67,11 @@ class SendRenewalEmails extends Command
             ['Email', $this->option('reminder') ? "Reminder for {$year}" : "Invitation for {$year}"],
             ['Members to email', $memberIds->count()],
             ['Coupon', $coupon ? "{$coupon->code} (-".number_format($coupon->discount_cents / 100, 2, ',', ' ').' €)' : 'none'],
+            ['Applied on the page', match (true) {
+                $coupon === null => '-',
+                $coupon->is_default => 'automatically',
+                default => 'no, the email asks members to type the code',
+            }],
             ['Links open on', config('app.url')],
             ['Time needed', (int) ceil($memberIds->count() / $perMinute)." min at {$perMinute} per minute"],
         ]);

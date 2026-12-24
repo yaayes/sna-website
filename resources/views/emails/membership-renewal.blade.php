@@ -142,7 +142,12 @@
 
             @if ($couponCode)
                 <p>
-                    La réduction est appliquée automatiquement, vous n'avez rien à saisir.
+                    @if ($couponCode === $prefilledCode)
+                        La réduction est appliquée automatiquement, vous n'avez rien à saisir.
+                    @else
+                        Pour en profiter, saisissez le code <strong>{{ $couponCode }}</strong> dans le champ
+                        « Code coupon » de la page de renouvellement{{ $prefilledCode ? ', à la place de celui qui y figure déjà' : '' }}.
+                    @endif
                     @if ($couponLastDay)
                         Elle est valable jusqu'au <strong>{{ $couponLastDay }}</strong> inclus.
                     @endif

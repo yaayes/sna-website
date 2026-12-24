@@ -51,7 +51,7 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $coupon = Coupon::validDefault(Coupon::SCOPE_RENEWAL);
+        $coupon = Coupon::validSentInEmail();
         $feeCents = (int) config('cawl.membership_fee_cents');
         $discountCents = min($feeCents, $coupon?->discount_cents ?? 0);
 
@@ -68,6 +68,7 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
                 'discount' => $this->euros($discountCents),
                 'total' => $this->euros($feeCents - $discountCents),
                 'couponCode' => $coupon?->code,
+                'prefilledCode' => Coupon::validDefault(Coupon::SCOPE_RENEWAL)?->code,
                 // A coupon stops working at the start of its expiry date.
                 'couponLastDay' => $coupon?->expires_at?->subSecond()->locale('fr')->isoFormat('LL'),
             ]);
