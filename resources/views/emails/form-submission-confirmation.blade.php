@@ -113,6 +113,11 @@
 
             <div class="success-box">
                 <strong>✓ {{ isset($submitterName) && $submitterName ? 'Merci '.$submitterName.' pour votre '.($submissionNoun ?? 'soumission').' !' : 'Merci pour votre '.($submissionNoun ?? 'soumission').' !' }}</strong>
+                @isset($renewedYear)
+                    <p style="margin: 8px 0 0 0;">
+                        Votre adhésion {{ $renewedYear }} est active.
+                    </p>
+                @endisset
                 <p style="margin: 8px 0 0 0; font-size: 14px;">
                     Votre formulaire a bien été reçu et enregistré sur le site du SNA.
                 </p>
