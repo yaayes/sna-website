@@ -32,6 +32,7 @@ class Payment extends Model
         'cawl_payment_id',
         'status_code',
         'raw_response',
+        'release_requested_at',
     ];
 
     /**
@@ -53,6 +54,7 @@ class Payment extends Model
             'status_code' => 'integer',
             'raw_response' => 'array',
             'paid_at' => 'datetime',
+            'release_requested_at' => 'datetime',
         ];
     }
 
@@ -72,32 +74,45 @@ class Payment extends Model
     }
 
     /**
-     * Authorised by the customer's bank, but the money could not be collected yet.
+     * Authorised by the customer's bank, but the money could not be collected yet. Leaves out the
+     * payments given up: they must never be captured.
      *
      * @param  Builder<Payment>  $query
      */
     public function scopeAwaitingCapture(Builder $query): void
     {
-        $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES);
+        $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES)->whereNull('release_requested_at');
+    }
+
+    /**
+     * Given up, but still authorised at CAWL.
+     *
+     * @param  Builder<Payment>  $query
+     */
+    public function scopeAwaitingRelease(Builder $query): void
+    {
+        $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES)->whereNotNull('release_requested_at');
     }
 
     public function isAwaitingCapture(): bool
+    {
+        return $this->isAuthorised() && $this->release_requested_at === null;
+    }
+
+    /**
+     * Whether CAWL holds an authorisation that was neither collected nor cancelled.
+     */
+    public function isAuthorised(): bool
     {
         return $this->status === 'pending' && in_array($this->status_code, self::PENDING_CAPTURE_CODES, true);
     }
 
     /**
-     * Payments that may make a new one unnecessary.
-     *
-     * @param  Builder<Payment>  $query
+     * Whether a second payment now would be a mistake rather than another donation.
      */
-    public function scopePendingOrRecentlyPaid(Builder $query): void
+    public function isRecentlyPaid(): bool
     {
-        $query->where(fn (Builder $payments) => $payments
-            ->where('status', 'pending')
-            ->orWhere(fn (Builder $paid) => $paid
-                ->whereIn('status', ['captured', 'authorized'])
-                ->where('paid_at', '>=', now()->subHours(self::RECENTLY_PAID_HOURS))));
+        return $this->isSuccessful() && $this->paid_at?->gte(now()->subHours(self::RECENTLY_PAID_HOURS));
     }
 
     /**

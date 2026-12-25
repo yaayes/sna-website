@@ -468,6 +468,29 @@ class RenewalTest extends TestCase
         Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
     }
 
+    public function test_the_fee_is_no_longer_collected_once_a_coupon_renews_the_membership(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn([
+                'status' => 'PENDING_CAPTURE', 'status_code' => 5, 'cawl_payment_id' => '9000030_1', 'raw' => [],
+            ]);
+            $mock->shouldReceive('capturePayment')->andThrow(new \RuntimeException('Capture failed'));
+            $mock->shouldReceive('cancelPayment')->once()->with('9000030_1');
+        });
+        Coupon::factory()->create(['code' => 'OFFERT', 'discount_cents' => 2000, 'scope' => Coupon::SCOPE_RENEWAL]);
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment();
+        $this->post($url, [...$this->payload(), 'coupon_code' => 'OFFERT'])->assertRedirect($url);
+
+        $this->assertTrue($this->member->hasMembershipFor(2027));
+        $this->assertSame('cancelled', Payment::sole()->status);
+    }
+
     // ─── Rules ──────────────────────────────────────────────────────────────────
 
     public function test_a_member_cannot_renew_the_same_year_twice(): void

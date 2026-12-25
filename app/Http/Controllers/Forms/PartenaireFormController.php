@@ -52,13 +52,9 @@ class PartenaireFormController extends Controller
             ? PartenaireForm::find($pendingFormId)
             : null;
 
-        if ($retriedForm && ! $this->correctEmail($retriedForm, $validated['email'])) {
-            $retriedForm = null;
-        }
-
-        $earlierPaymentStatus = $totalCents > 0
-            ? $this->earlierPaymentStatus(PartenaireForm::class, ['organisation_name'], $validated, $retriedForm?->id)
-            : null;
+        [$earlierPaymentStatus, $retriedForm] = $totalCents > 0
+            ? $this->checkEarlierPayment(PartenaireForm::class, ['organisation_name'], $validated, $retriedForm)
+            : [null, $retriedForm];
 
         if ($earlierPaymentStatus !== null) {
             return $this->blockedByEarlierPayment($earlierPaymentStatus, 'forms.partenaire.page');

@@ -1,7 +1,11 @@
 import { Head, Link } from '@inertiajs/react';
 import PublicSiteHeader from '@/components/public-site-header';
 
-type Status = 'confirmed' | 'awaiting_capture' | 'unconfirmed';
+type Status =
+    | 'confirmed'
+    | 'awaiting_capture'
+    | 'unconfirmed'
+    | 'adhesion_saved';
 
 const CONTENT: Record<Status, { title: string; paragraphs: string[] }> = {
     confirmed: {
@@ -10,6 +14,13 @@ const CONTENT: Record<Status, { title: string; paragraphs: string[] }> = {
             "Vous n'avez rien d'autre à payer : aucun nouveau paiement n'a été lancé.",
             'Un email de confirmation vous a été envoyé. Merci de votre soutien !',
             'Si vous souhaitez faire un autre paiement, vous pourrez remplir de nouveau le formulaire demain.',
+        ],
+    },
+    adhesion_saved: {
+        title: 'Votre adhésion est enregistrée',
+        paragraphs: [
+            "Votre coupon couvre la cotisation : vous n'avez rien à payer pour votre adhésion. Un email de confirmation vous a été envoyé.",
+            "Votre don n'a pas été prélevé, car un paiement précédent est encore en cours de vérification. Pour faire un don, contactez-nous.",
         ],
     },
     awaiting_capture: {

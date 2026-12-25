@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Actions\RefreshPaymentStatus;
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\FormSubmission;
 use App\Models\Member;
 use App\Models\Payment;
+use App\Models\SoutienForm;
 use App\Notifications\FormSubmissionConfirmationNotification;
 use App\Services\CawlPaymentService;
 use ErrorException;
@@ -31,6 +33,8 @@ class DoublePaymentTest extends TestCase
     private string $cawlStatus = 'PENDING_CAPTURE';
 
     private bool $captureWorks = false;
+
+    private bool $cancelWorks = true;
 
     private bool $cawlAnswers = true;
 
@@ -409,14 +413,134 @@ class DoublePaymentTest extends TestCase
         $this->returnFromPayment();
         $payload = [...self::adhesionPayload(), 'coupon_code' => 'GRATUIT', 'don_amount' => '10'];
 
-        $this->assertStatusPage($this->submit('adhesion', $payload), 'awaiting_capture');
+        $this->assertStatusPage($this->submit('adhesion', $payload), 'adhesion_saved');
 
         $this->assertSame(1, Payment::count());
         $this->assertTrue(Member::sole()->hasMembershipFor(now()->year));
         Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
 
-        $this->assertStatusPage($this->submit('adhesion', $payload), 'awaiting_capture');
-        $this->assertSame(2, AidantAdhesionForm::count());
+        // The page saves a draft before the form is submitted again.
+        $draft = $this->postJson(route('forms.adhesion.draft.save'), ['step' => 1, 'aidants' => $payload['aidants'], 'aides' => $payload['aides']])->json();
+        $again = [...$payload, 'draft_token' => $draft['draft_token'], 'pending_form_id' => $draft['draft_id']];
+
+        $this->assertStatusPage($this->submit('adhesion', $again), 'adhesion_saved');
+        $this->assertSame(1, AidantAdhesionForm::where('status', AidantAdhesionForm::STATUS_COMPLETED)->count());
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function freeAdhesions(): array
+    {
+        return ['without a donation' => [[]], 'with a donation' => [['don_amount' => '10']]];
+    }
+
+    /**
+     * @param  array<string, mixed>  $donation
+     */
+    #[DataProvider('freeAdhesions')]
+    public function test_the_fee_is_no_longer_collected_once_a_coupon_covers_it(array $donation): void
+    {
+        Coupon::factory()->create(['code' => 'GRATUIT', 'discount_cents' => 2000]);
+        $this->submit('adhesion', self::adhesionPayload());
+        $this->returnFromPayment();
+        $payment = Payment::sole();
+
+        $this->submit('adhesion', [...self::adhesionPayload(), 'coupon_code' => 'GRATUIT', ...$donation]);
+
+        $this->assertSame('cancelled', $payment->fresh()->status);
+        $this->assertSame([$payment->fresh()->cawl_payment_id], $this->released);
+        $this->assertTrue(Member::sole()->hasMembershipFor(now()->year));
+    }
+
+    public function test_a_released_payment_is_never_captured_and_is_cancelled_later(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->submit('soutien', $payload);
+        $this->returnFromPayment();
+        $released = Payment::sole();
+        Payment::factory()->captured()->create(['form_submission_id' => $released->form_submission_id]);
+        $this->cancelWorks = false;
+        $this->captureWorks = true;
+
+        $this->assertStatusPage($this->submit('soutien', $payload), 'confirmed');
+        $this->assertNotNull($released->fresh()->release_requested_at);
+        $this->assertSame('pending', $released->fresh()->status);
+
+        $this->artisan('payments:capture-authorised')->assertSuccessful();
+        app(RefreshPaymentStatus::class)->record($released->fresh(), 'PENDING_CAPTURE', $released->fresh()->cawl_payment_id, 5);
+        $this->assertSame([], $this->captured);
+
+        $this->cancelWorks = true;
+        $this->artisan('payments:release')->expectsOutputToContain('1 payment(s) released, 0 still to release.')->assertSuccessful();
+        $this->assertSame('cancelled', $released->fresh()->status);
+    }
+
+    public function test_a_checkout_paid_after_it_was_given_up_is_cancelled(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->cawlStatus = 'IN_PROGRESS';
+        $this->submit('soutien', $payload);
+        $open = Payment::sole();
+        Payment::factory()->captured()->create(['form_submission_id' => $open->form_submission_id]);
+        $this->assertStatusPage($this->submit('soutien', $payload), 'confirmed');
+        $this->cawlStatus = 'PENDING_CAPTURE';
+        $this->captureWorks = true;
+
+        $this->get('/payment/return?hostedCheckoutId='.$open->hosted_checkout_id);
+
+        $this->assertSame([], $this->captured);
+        $this->assertSame('cancelled', $open->fresh()->status);
+    }
+
+    public function test_an_old_authorisation_is_not_collected_from_someone_who_has_paid_since(): void
+    {
+        $payload = self::forms()['soutien'][1];
+        $this->submit('soutien', $payload);
+        $this->returnFromPayment();
+        $old = Payment::sole();
+        $this->travel(1)->minutes();
+        // Paid with another form of the same person.
+        $otherForm = SoutienForm::create([...$payload, 'name' => 'DUPONT Marie']);
+        $submission = FormSubmission::factory()->create(['email' => $otherForm->email, 'type' => 'soutien', 'formable_type' => SoutienForm::class, 'formable_id' => $otherForm->id]);
+        Payment::factory()->captured()->create(['form_submission_id' => $submission->id]);
+        $this->travel(2)->days();
+        $this->captureWorks = true;
+
+        $this->submit('soutien', $payload);
+
+        $this->assertSame([], $this->captured);
+        $this->assertSame('cancelled', $old->fresh()->status);
+        $this->assertSame(3, Payment::count());
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    #[DataProvider('forms')]
+    public function test_the_next_person_on_the_same_browser_gets_their_own_form(string $form, array $payload): void
+    {
+        $other = $payload;
+        data_set($other, $form === 'adhesion' ? 'aidants.0.email' : 'email', 'paul@exemple.fr');
+        data_set($other, ['adhesion' => 'aidants.0.prenom', 'soutien' => 'name', 'partenaire' => 'organisation_name'][$form], 'Paul');
+        $this->submit($form, $payload);
+        $paidForm = FormSubmission::sole()->formable;
+        $email = $paidForm->email;
+
+        // Already known as paid, then only found out when the next person submits.
+        foreach (['captured', 'pending'] as $status) {
+            Payment::oldest('id')->first()->update(['status' => $status]);
+            $this->cawlStatus = 'CAPTURED';
+            session()->put("{$form}_payment_form_id", $paidForm->id);
+
+            $this->submit($form, [...$other, 'pending_form_id' => $paidForm->id]);
+
+            $this->assertSame($email, $paidForm->fresh()->email);
+            $this->assertSame($email, $paidForm->submission->fresh()->email);
+            $this->assertSame(2, FormSubmission::count());
+            FormSubmission::latest('id')->first()->delete();
+        }
     }
 
     public function test_the_order_of_the_names_does_not_matter_in_a_single_field(): void
@@ -465,6 +589,7 @@ class DoublePaymentTest extends TestCase
                 $this->captured[] = $paymentId;
             });
             $mock->shouldReceive('cancelPayment')->andReturnUsing(function (string $paymentId): void {
+                throw_unless($this->cancelWorks, new ValidationException(400, new ErrorResponse));
                 $this->released[] = $paymentId;
             });
         });

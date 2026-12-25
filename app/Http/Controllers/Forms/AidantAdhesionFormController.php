@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\RefreshPendingPayments;
+use App\Actions\ReleasePayment;
 use App\Actions\SyncAdhesionMembership;
 use App\Concerns\HandlesAdhesionSubmissions;
 use App\Concerns\PreventsDoublePayments;
@@ -14,9 +15,12 @@ use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\FormSubmission;
 use App\Models\Member;
+use App\Models\Payment;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -28,6 +32,8 @@ class AidantAdhesionFormController extends Controller
     use HandlesAdhesionSubmissions, PreventsDoublePayments;
 
     private const PAYMENT_FORM_SESSION_KEY = 'adhesion_payment_form_id';
+
+    private const ADHESION_SAVED = 'adhesion_saved';
 
     public function show(): Response
     {
@@ -175,18 +181,18 @@ class AidantAdhesionFormController extends Controller
         $membershipFeeDueCents = max(0, (int) config('cawl.membership_fee_cents') - $couponDiscountCents);
         $totalCents = $membershipFeeDueCents + ($donAmountCents ?? 0);
 
-        if ($totalCents > 0 && $reusableForm) {
-            $this->correctEmail($reusableForm, $payload['email']);
+        if ($membershipFeeDueCents === 0 && $totalCents > 0 && ! $this->isSubmitted($reusableForm) && $this->isDonationHeldBack($payload)) {
+            return $this->paymentStatusPage(self::ADHESION_SAVED);
         }
 
-        $earlierPaymentStatus = $totalCents > 0
-            ? $this->earlierPaymentStatus(AidantAdhesionForm::class, ['prenom', 'nom'], $payload, $reusableForm?->id)
-            : null;
+        [$earlierPaymentStatus, $reusableForm] = $totalCents > 0
+            ? $this->checkEarlierPayment(AidantAdhesionForm::class, ['prenom', 'nom'], $payload, $reusableForm)
+            : [null, $reusableForm];
 
         if ($earlierPaymentStatus !== null) {
             $isAdhesionToSave = $membershipFeeDueCents === 0
                 && $earlierPaymentStatus !== RefreshPendingPayments::CONFIRMED
-                && ($reusableForm || ! $this->isMemberThisYear($payload));
+                && ($this->isSubmitted($reusableForm) || ! $this->isMemberThisYear($payload));
 
             if (! $isAdhesionToSave) {
                 return $this->blockedByEarlierPayment($earlierPaymentStatus, 'forms.adhesion.page');
@@ -201,6 +207,9 @@ class AidantAdhesionFormController extends Controller
         $status = $membershipFeeDueCents > 0
             ? AidantAdhesionForm::STATUS_PENDING_PAYMENT
             : AidantAdhesionForm::STATUS_COMPLETED;
+
+        // A coupon covering the fee replaces the payments started for it.
+        $replacedPayments = $membershipFeeDueCents === 0 ? $this->unpaidFeePayments($payload, $reusableForm) : collect();
 
         $response = DB::transaction(function () use ($payload, $reusableForm, $totalCents, $status) {
             if ($reusableForm) {
@@ -239,7 +248,47 @@ class AidantAdhesionFormController extends Controller
             return $this->redirectToPaymentOrSuccess($form, $submission, $totalCents);
         });
 
-        return $earlierPaymentStatus !== null ? $this->paymentStatusPage($earlierPaymentStatus) : $response;
+        $replacedPayments->each(app(ReleasePayment::class));
+
+        return $earlierPaymentStatus !== null ? $this->paymentStatusPage(self::ADHESION_SAVED) : $response;
+    }
+
+    private function isSubmitted(?AidantAdhesionForm $form): bool
+    {
+        return $form !== null && $form->status !== AidantAdhesionForm::STATUS_DRAFT;
+    }
+
+    /**
+     * Whether the same person just joined with a coupon, and their donation was held back because
+     * of an earlier payment. Submitting again must not save the adhesion a second time.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function isDonationHeldBack(array $attributes): bool
+    {
+        return AidantAdhesionForm::query()
+            ->whereKey($this->formIdsOfPerson(AidantAdhesionForm::class, ['prenom', 'nom'], $attributes))
+            ->where('status', AidantAdhesionForm::STATUS_COMPLETED)
+            ->where('don_amount_cents', '>', 0)
+            ->where('draft_completed_at', '>=', now()->subDay())
+            ->whereDoesntHave('submission.payments', fn (Builder $payments) => $payments->whereNull('release_requested_at'))
+            ->exists();
+    }
+
+    /**
+     * The payments of the same person that include the membership fee of the current year.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return Collection<int, Payment>
+     */
+    private function unpaidFeePayments(array $attributes, ?AidantAdhesionForm $reusableForm): Collection
+    {
+        $formIds = AidantAdhesionForm::query()
+            ->whereKey($this->formIdsOfPerson(AidantAdhesionForm::class, ['prenom', 'nom'], $attributes)->push($reusableForm?->id)->filter())
+            ->where('status', AidantAdhesionForm::STATUS_PENDING_PAYMENT)
+            ->pluck('id');
+
+        return $this->paymentsOfForms(AidantAdhesionForm::class, $formIds)->where('status', 'pending')->get();
     }
 
     /**

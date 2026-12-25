@@ -10,6 +10,7 @@ use App\Models\Payment;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -24,8 +25,7 @@ trait PreventsDoublePayments
      * The status of the earlier payment that prevents a new checkout, or null if the person can pay.
      *
      * The earlier payment is looked for on the form being retried, and on the forms with the same
-     * email and name: two people may share an email, and each must be able to pay. An adhesion is
-     * paid every year, so only the payments for the current year count.
+     * email and name: two people may share an email, and each must be able to pay.
      *
      * @param  class-string<Model>  $formClass
      * @param  array<int, string>  $nameColumns  One or two columns holding the person's name.
@@ -33,20 +33,90 @@ trait PreventsDoublePayments
      */
     private function earlierPaymentStatus(string $formClass, array $nameColumns, array $attributes, ?int $retriedFormId): ?string
     {
-        $formIds = $formClass::query()
+        return app(RefreshPendingPayments::class)(
+            $this->paymentsOfForms($formClass, $this->formIdsOfPerson($formClass, $nameColumns, $attributes)->push($retriedFormId)->filter()),
+        );
+    }
+
+    /**
+     * Check the earlier payment of someone submitting a form, and whether the form they retry is
+     * really theirs: after a payment, the next person may use the same browser, whose page still
+     * points to the form that was just paid.
+     *
+     * @param  class-string<Model>  $formClass
+     * @param  array<int, string>  $nameColumns
+     * @param  array<string, mixed>  $attributes
+     * @return array{?string, ?Model} The status of the earlier payment that prevents a new one, and
+     *                                the form to reuse.
+     */
+    private function checkEarlierPayment(string $formClass, array $nameColumns, array $attributes, ?Model $retriedForm): array
+    {
+        $isSameName = $retriedForm && $this->personKey($nameColumns, $retriedForm->getAttributes()) === $this->personKey($nameColumns, $attributes);
+        $isSameEmail = $retriedForm && Member::normalizeEmail($retriedForm->email) === Member::normalizeEmail($attributes['email']);
+        $payment = $retriedForm ? $this->successfulPayment($retriedForm) : null;
+
+        if ($payment && (! $isSameName || (! $isSameEmail && ! $payment->isRecentlyPaid()))) {
+            $retriedForm = null;
+        }
+
+        // Before the check, which may send the confirmation and its access link.
+        if ($retriedForm && ($isSameName || $isSameEmail)) {
+            $this->correctEmail($retriedForm, $attributes['email']);
+        }
+
+        $status = $this->earlierPaymentStatus($formClass, $nameColumns, $attributes, $retriedForm?->id);
+
+        if (! $retriedForm || $isSameName || $isSameEmail) {
+            return [$status, $retriedForm];
+        }
+
+        // Another name and email: someone else if the form is now paid, otherwise a correction.
+        if ($status === RefreshPendingPayments::CONFIRMED && $this->successfulPayment($retriedForm)) {
+            return [$this->earlierPaymentStatus($formClass, $nameColumns, $attributes, null), null];
+        }
+
+        if ($status === null) {
+            $this->correctEmail($retriedForm, $attributes['email']);
+        }
+
+        return [$status, $retriedForm];
+    }
+
+    private function successfulPayment(Model $form): ?Payment
+    {
+        return $form->submission?->payments()->whereIn('status', ['captured', 'authorized'])->latest('paid_at')->first();
+    }
+
+    /**
+     * The forms with the same email and name. An adhesion is paid every year, so only those for the
+     * current year count.
+     *
+     * @param  class-string<Model>  $formClass
+     * @param  array<int, string>  $nameColumns
+     * @param  array<string, mixed>  $attributes
+     * @return Collection<int, int>
+     */
+    private function formIdsOfPerson(string $formClass, array $nameColumns, array $attributes): Collection
+    {
+        return $formClass::query()
             ->whereRaw('lower(trim(email)) = ?', [Member::normalizeEmail($attributes['email'] ?? null)])
-            ->whereHas('submission.payments', fn (Builder $payments) => $payments->pendingOrRecentlyPaid())
             ->when($formClass === AidantAdhesionForm::class, fn (Builder $forms) => $forms->forMembershipYear(now()->year))
             ->get(['id', ...$nameColumns])
             ->filter(fn (Model $form): bool => $this->personKey($nameColumns, $form->getAttributes()) === $this->personKey($nameColumns, $attributes))
-            ->pluck('id')
-            ->push($retriedFormId)
-            ->filter();
+            ->pluck('id');
+    }
 
-        return app(RefreshPendingPayments::class)(Payment::query()->whereIn(
+    /**
+     * @param  class-string<Model>  $formClass
+     * @param  Collection<int, int>  $formIds
+     * @return Builder<Payment>
+     */
+    private function paymentsOfForms(string $formClass, Collection $formIds): Builder
+    {
+        return Payment::query()->whereIn(
             'form_submission_id',
             FormSubmission::query()->select('id')->where('formable_type', $formClass)->whereIn('formable_id', $formIds),
-        ));
+        );
     }
 
     /**
@@ -70,24 +140,15 @@ trait PreventsDoublePayments
     }
 
     /**
-     * Save an email corrected on a retry before asking about the earlier payment: if it went
-     * through, the confirmation and its access link must only reach the corrected address.
-     *
-     * @return bool Whether the form is still the one being retried. If it was paid some time ago
-     *              with another email, this is a new form, maybe from someone else.
+     * Save an email corrected on a retry: the confirmation and its access link must only reach the
+     * corrected address.
      */
-    private function correctEmail(Model $form, string $email): bool
+    private function correctEmail(Model $form, string $email): void
     {
         $submission = $form->submission;
 
         if (! $submission || $submission->email === $email) {
-            return true;
-        }
-
-        $payments = $submission->payments();
-
-        if ($payments->clone()->whereIn('status', ['captured', 'authorized'])->exists() && ! $payments->clone()->pendingOrRecentlyPaid()->exists()) {
-            return false;
+            return;
         }
 
         $form->fill(['email' => $email]);
@@ -98,8 +159,6 @@ trait PreventsDoublePayments
 
         $form->save();
         $submission->forceFill(['email' => $email, 'notified_at' => null])->save();
-
-        return true;
     }
 
     /**

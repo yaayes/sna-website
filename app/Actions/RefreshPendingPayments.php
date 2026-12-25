@@ -3,7 +3,6 @@
 namespace App\Actions;
 
 use App\Models\Payment;
-use App\Services\CawlPaymentService;
 use Illuminate\Database\Eloquent\Builder;
 use OnlinePayments\Sdk\ReferenceException;
 use OnlinePayments\Sdk\ResponseException;
@@ -23,7 +22,7 @@ class RefreshPendingPayments
 
     public function __construct(
         private readonly RefreshPaymentStatus $refreshPaymentStatus,
-        private readonly CawlPaymentService $cawlPaymentService,
+        private readonly ReleasePayment $releasePayment,
     ) {}
 
     /**
@@ -34,11 +33,24 @@ class RefreshPendingPayments
      */
     public function __invoke(Builder $payments): ?string
     {
-        $payments = $payments->pendingOrRecentlyPaid()->with('formSubmission.formable')->oldest('id')->get();
-        $paid = $payments->first(fn (Payment $payment): bool => $payment->isSuccessful());
+        [$successful, $pending] = $payments
+            ->where(fn (Builder $query) => $query
+                ->whereIn('status', ['captured', 'authorized'])
+                ->orWhere(fn (Builder $query) => $query->where('status', 'pending')->whereNull('release_requested_at')))
+            ->with('formSubmission.formable')
+            ->oldest('id')
+            ->get()
+            ->partition(fn (Payment $payment): bool => $payment->isSuccessful());
+
+        // The person has paid since these were started, even if it was too long ago to stop them now.
+        $lastPaidAt = $successful->max('paid_at');
+        [$replaced, $pending] = $pending->partition(fn (Payment $payment): bool => $lastPaidAt !== null && $payment->created_at->lte($lastPaidAt));
+        $replaced->each($this->releasePayment);
+
+        $paid = $successful->first(fn (Payment $payment): bool => $payment->isRecentlyPaid());
         $reason = null;
 
-        foreach ($paid ? [] : $payments as $payment) {
+        foreach ($paid ? [] : $pending as $payment) {
             $error = $this->refresh($payment);
             $isCawlUnreachable = $error !== null && ! $error instanceof ResponseException;
 
@@ -49,7 +61,7 @@ class RefreshPendingPayments
             }
 
             if ($payment->authorisationHasExpired() && ! $isCawlUnreachable) {
-                $this->release($payment);
+                ($this->releasePayment)($payment);
             } elseif ($payment->isAwaitingCapture()) {
                 $reason = self::AWAITING_CAPTURE;
             } elseif ($error !== null && ! $this->isUnknownToCawl($error)) {
@@ -66,7 +78,7 @@ class RefreshPendingPayments
             return $reason;
         }
 
-        $payments->reject(fn (Payment $payment): bool => $payment->is($paid))->each($this->release(...));
+        $pending->reject(fn (Payment $payment): bool => $payment->is($paid))->each($this->releasePayment);
 
         if ($paid->formSubmission) {
             (new SyncAdhesionFormPaymentStatus)($paid->formSubmission);
@@ -96,22 +108,5 @@ class RefreshPendingPayments
     private function isUnknownToCawl(Throwable $error): bool
     {
         return $error instanceof ReferenceException && in_array($error->getHttpStatusCode(), [404, 410], true);
-    }
-
-    /**
-     * Give up an authorisation that must no longer be captured, so that nothing collects it later.
-     */
-    private function release(Payment $payment): void
-    {
-        if (! $payment->isAwaitingCapture() || $payment->cawl_payment_id === null) {
-            return;
-        }
-
-        try {
-            $this->cawlPaymentService->cancelPayment($payment->cawl_payment_id);
-            $payment->update(['status' => 'cancelled']);
-        } catch (Throwable $exception) {
-            report($exception);
-        }
     }
 }

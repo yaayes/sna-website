@@ -50,13 +50,20 @@ class RefreshPaymentStatus
     /**
      * Save the status CAWL reports. PENDING_CAPTURE means the payment is authorised but the money
      * is not collected yet: it only counts once the capture went through. If the capture fails,
-     * the payment stays pending and is awaiting capture, so that it can be tried again.
+     * the payment stays pending and is awaiting capture, so that it can be tried again. A payment
+     * that was given up is cancelled instead of captured.
      */
     public function record(Payment $payment, string $cawlStatus, ?string $cawlPaymentId, ?int $statusCode): void
     {
         $payment->fill(['cawl_payment_id' => $cawlPaymentId, 'status_code' => $statusCode])->save();
 
         if (strtoupper($cawlStatus) === 'PENDING_CAPTURE' && $cawlPaymentId) {
+            if ($payment->refresh()->release_requested_at !== null) {
+                app(ReleasePayment::class)($payment);
+
+                return;
+            }
+
             $this->cawlPaymentService->capturePayment($cawlPaymentId, $payment->amount_cents);
         }
 

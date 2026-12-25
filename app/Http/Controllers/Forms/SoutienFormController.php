@@ -54,13 +54,9 @@ class SoutienFormController extends Controller
             ? SoutienForm::find($pendingFormId)
             : null;
 
-        if ($retriedForm && ! $this->correctEmail($retriedForm, $payload['email'])) {
-            $retriedForm = null;
-        }
-
-        $earlierPaymentStatus = $totalCents > 0
-            ? $this->earlierPaymentStatus(SoutienForm::class, ['name'], $payload, $retriedForm?->id)
-            : null;
+        [$earlierPaymentStatus, $retriedForm] = $totalCents > 0
+            ? $this->checkEarlierPayment(SoutienForm::class, ['name'], $payload, $retriedForm)
+            : [null, $retriedForm];
 
         if ($earlierPaymentStatus !== null) {
             return $this->blockedByEarlierPayment($earlierPaymentStatus, 'forms.soutien.page');

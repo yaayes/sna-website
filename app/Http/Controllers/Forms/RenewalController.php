@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\RefreshPendingPayments;
+use App\Actions\ReleasePayment;
 use App\Actions\SyncAdhesionMembership;
 use App\Concerns\HandlesAdhesionSubmissions;
 use App\Http\Controllers\Controller;
@@ -102,6 +103,8 @@ class RenewalController extends Controller
             return redirect()->to($request->getRequestUri());
         }
 
+        $earlierPayments = $renewingMember->pendingRenewal($year)?->submission?->payments()->where('status', 'pending')->get() ?? collect();
+
         [$submission, $checkoutUrl] = DB::transaction(function () use ($member, $year, $attributes, $feeDueCents, $donationCents, $blockingStatus): array {
             // Submitting twice at the same time must not create two renewals.
             $renewingMember = Member::query()->lockForUpdate()->findOrFail($member);
@@ -129,6 +132,8 @@ class RenewalController extends Controller
 
         // The membership is active, whether or not the member goes on to pay the donation.
         if ($submission !== null && $feeDueCents === 0) {
+            // They were for the fee, which the coupon now covers.
+            $earlierPayments->each(app(ReleasePayment::class));
             (new NotifyOnFormSubmissionCreated)($submission);
         }
 
