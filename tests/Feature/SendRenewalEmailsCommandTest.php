@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\Member;
 use App\Models\Membership;
@@ -218,6 +219,24 @@ class SendRenewalEmailsCommandTest extends TestCase
         $this->assertStringContainsString('à la place de celui qui y figure déjà', $html);
         $this->assertStringContainsString('−10 €', $html);
         $this->assertStringNotContainsString('AUTRE5', $html);
+    }
+
+    public function test_reminder_names_the_coupon_kept_on_the_unpaid_renewal(): void
+    {
+        $member = $this->member('marie@exemple.fr');
+        $firstCoupon = Coupon::factory()->forRenewal()->create(['code' => 'ANCIEN5', 'discount_cents' => 500]);
+        AidantAdhesionForm::factory()->renewalFor(2027)->pendingPayment()->create(['member_id' => $member->id, 'coupon_id' => $firstCoupon->id, 'coupon_code' => 'ANCIEN5']);
+        $reminder = new MembershipRenewalNotification($member, 2027, isReminder: true);
+
+        $html = (string) $reminder->toMail(new AnonymousNotifiable)->render();
+        $this->assertStringNotContainsString('appliquée automatiquement', $html);
+        $this->assertStringContainsString('à la place de celui qui y figure déjà', $html);
+        $this->get($member->renewalUrl(2027))->assertInertia(fn ($page) => $page->where('prefillData.coupon_code', 'ANCIEN5'));
+
+        $firstCoupon->update(['is_active' => false]);
+
+        $this->assertStringContainsString('appliquée automatiquement', (string) $reminder->toMail(new AnonymousNotifiable)->render());
+        $this->get($member->renewalUrl(2027))->assertInertia(fn ($page) => $page->where('prefillData.coupon_code', 'RENOUV10'));
     }
 
     public function test_email_without_coupon_shows_the_full_price_only(): void

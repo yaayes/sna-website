@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Actions\ReleasePayment;
 use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Models\AidantAdhesionForm;
 use App\Models\Payment;
@@ -23,8 +24,10 @@ class CaptureAuthorisedPayments extends Command
 
     protected $description = 'Capture all authorised (PENDING_CAPTURE) payments that have not yet been captured';
 
-    public function __construct(private readonly CawlPaymentService $cawlPaymentService)
-    {
+    public function __construct(
+        private readonly CawlPaymentService $cawlPaymentService,
+        private readonly ReleasePayment $releasePayment,
+    ) {
         parent::__construct();
     }
 
@@ -161,10 +164,14 @@ class CaptureAuthorisedPayments extends Command
                 $skipped++;
                 $this->newLine();
                 $this->warn(sprintf(
-                    '  Payment %s (%s): not captured, its submission was already paid by another payment.',
+                    '  Payment %s (%s): released, the customer already paid or joined another way.',
                     $payment->id,
                     $payment->merchant_reference,
                 ));
+                // CAWL has just said it is not captured, whatever we had saved.
+                $payment->update(['status' => 'pending', 'status_code' => $result['status_code']]);
+                ($this->releasePayment)($payment);
+                $this->settleSubmission($payment, $wasAwaitingCapture);
 
                 return;
             }
@@ -186,11 +193,25 @@ class CaptureAuthorisedPayments extends Command
     }
 
     /**
-     * Whether the customer paid the same submission with another payment, so that capturing this
-     * one would charge them twice. Of two authorised payments, the first one captured wins.
+     * Whether capturing this payment would charge the customer twice: they paid the same submission
+     * with another payment, or it is a renewal and they are a member for that year through another
+     * form. Of two authorised payments, the first one captured wins.
      */
     private function isPaidOtherwise(Payment $payment): bool
     {
+        $form = $payment->formSubmission?->formable;
+
+        if ($form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL) {
+            $isMemberThroughAnotherForm = (bool) $form->member?->memberships()
+                ->where('year', $form->membershipYear())
+                ->where('aidant_adhesion_form_id', '!=', $form->id)
+                ->exists();
+
+            if ($isMemberThroughAnotherForm) {
+                return true;
+            }
+        }
+
         return Payment::query()
             ->where('form_submission_id', $payment->form_submission_id)
             ->whereKeyNot($payment->id)

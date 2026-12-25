@@ -68,7 +68,7 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
                 'discount' => $this->euros($discountCents),
                 'total' => $this->euros($feeCents - $discountCents),
                 'couponCode' => $coupon?->code,
-                'prefilledCode' => Coupon::validDefault(Coupon::SCOPE_RENEWAL)?->code,
+                'prefilledCode' => $this->member->renewalCoupon($this->year)?->code,
                 // A coupon stops working at the start of its expiry date.
                 'couponLastDay' => $coupon?->expires_at?->subSecond()->locale('fr')->isoFormat('LL'),
             ]);

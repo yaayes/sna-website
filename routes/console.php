@@ -5,5 +5,5 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('payments:release')->daily();
 Schedule::command('app:prune-aidant-adhesion-drafts')->daily();
 Schedule::command('app:prune-stale-pending-form-records')->daily();
-// Only renewals: the other forms let people pay again while a first payment awaits its capture.
+// Only renewals for now: the other forms may still have old payments that were never settled.
 Schedule::command('payments:capture-authorised --renewals')->hourly()->withoutOverlapping();

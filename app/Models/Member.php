@@ -73,6 +73,16 @@ class Member extends Model
     }
 
     /**
+     * The coupon the renewal page fills in: the one of the unpaid renewal while it is valid,
+     * otherwise the default one.
+     */
+    public function renewalCoupon(int $year): ?Coupon
+    {
+        return Coupon::findValidForScope($this->pendingRenewal($year)?->coupon_code, Coupon::SCOPE_RENEWAL)
+            ?? Coupon::validDefault(Coupon::SCOPE_RENEWAL);
+    }
+
+    /**
      * The member's personal link to renew for a year, valid until the end of that year. The
      * signature leaves out the domain, so the link works with or without "www".
      */
