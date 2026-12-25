@@ -37,6 +37,11 @@ class Member extends Model
         return $this->hasMany(Membership::class);
     }
 
+    public function renewalEmails(): HasMany
+    {
+        return $this->hasMany(RenewalEmail::class);
+    }
+
     /**
      * The member's most recent completed adhesion form, used to pre-fill renewals.
      */
@@ -65,6 +70,16 @@ class Member extends Model
             ->where('status', AidantAdhesionForm::STATUS_PENDING_PAYMENT)
             ->latest('id')
             ->first();
+    }
+
+    /**
+     * The coupon the renewal page fills in: the one of the unpaid renewal while it is valid,
+     * otherwise the default one.
+     */
+    public function renewalCoupon(int $year): ?Coupon
+    {
+        return Coupon::findValidForScope($this->pendingRenewal($year)?->coupon_code, Coupon::SCOPE_RENEWAL)
+            ?? Coupon::validDefault(Coupon::SCOPE_RENEWAL);
     }
 
     /**

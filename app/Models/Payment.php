@@ -3,10 +3,12 @@
 namespace App\Models;
 
 use Database\Factories\PaymentFactory;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Cache;
 
 class Payment extends Model
 {
@@ -18,6 +20,9 @@ class Payment extends Model
 
     /** CAWL keeps a final authorisation for 7 days. A capture refused later leaves it unchanged. */
     private const AUTHORISATION_DAYS = 7;
+
+    /** Longer than the calls to CAWL made while the lock is held. */
+    private const CAPTURE_LOCK_SECONDS = 120;
 
     /** Within this time, a second payment is taken for a mistake rather than another donation. */
     private const RECENTLY_PAID_HOURS = 24;
@@ -120,7 +125,24 @@ class Payment extends Model
      */
     public function authorisationHasExpired(): bool
     {
-        return $this->status === 'pending' && $this->created_at->lte(now()->subDays(self::AUTHORISATION_DAYS));
+        return $this->status === 'pending' && $this->isOlderThanAnAuthorisation();
+    }
+
+    /**
+     * Whether an authorisation given for this payment would have run out by now.
+     */
+    public function isOlderThanAnAuthorisation(): bool
+    {
+        return $this->created_at->lte(now()->subDays(self::AUTHORISATION_DAYS));
+    }
+
+    /**
+     * Held while the payment is captured: the return page, the webhook and the hourly job may all
+     * try at the same moment. It frees itself if its holder crashes.
+     */
+    public function captureLock(): Lock
+    {
+        return Cache::lock('payment-capture:'.$this->id, self::CAPTURE_LOCK_SECONDS);
     }
 
     public function isFailed(): bool

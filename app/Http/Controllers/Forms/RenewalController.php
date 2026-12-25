@@ -203,8 +203,7 @@ class RenewalController extends Controller
         $form = $pendingRenewal ?? $member->latestAdhesionForm();
         $data = ($form ?? new AidantAdhesionForm)->toFormData();
 
-        $coupon = Coupon::findValidForScope($pendingRenewal?->coupon_code, Coupon::SCOPE_RENEWAL)
-            ?? Coupon::validDefault(Coupon::SCOPE_RENEWAL);
+        $coupon = $member->renewalCoupon($year);
 
         // Older forms only filled their own columns, not the lists of aidants and people cared for.
         $firstAidant = $data['aidants'][0] ?? $form?->only(['genre', 'age', 'phone', 'departement', 'commune']) ?? [];

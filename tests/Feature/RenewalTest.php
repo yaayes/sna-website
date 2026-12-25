@@ -155,6 +155,7 @@ class RenewalTest extends TestCase
         $this->assertSame(1, $coupon->completedAdhesions()->count());
 
         Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+        $this->assertConfirmationEmailSays('Votre adhésion 2027 est active.');
         Notification::assertSentTo($admin, FormSubmissionAdminNotification::class, fn ($notification) => str_contains(
             (string) $notification->toMail($admin)->render(), 'Renouvellement d&#039;adhésion',
         ));
@@ -192,6 +193,22 @@ class RenewalTest extends TestCase
 
         $this->assertTrue($this->member->hasMembershipFor(2027));
         Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+        $this->assertConfirmationEmailSays('Votre adhésion 2027 est active.');
+    }
+
+    public function test_confirmation_email_only_announces_an_active_renewal(): void
+    {
+        $this->mockCawl(2000, 'IN_PROGRESS');
+        $this->post($this->member->renewalUrl(2027), $this->payload());
+
+        $unpaidRenewal = FormSubmission::where('formable_id', $this->renewals()->sole()->id)->sole();
+        $adhesion = FormSubmission::factory()->create([
+            'formable_type' => AidantAdhesionForm::class,
+            'formable_id' => $this->member->adhesionForms()->where('kind', AidantAdhesionForm::KIND_ADHESION)->sole()->id,
+        ]);
+
+        $this->assertStringNotContainsString('est active', $this->confirmationEmail($unpaidRenewal));
+        $this->assertStringNotContainsString('est active', $this->confirmationEmail($adhesion));
     }
 
     public function test_failed_donation_does_not_undo_a_free_renewal(): void
@@ -355,8 +372,9 @@ class RenewalTest extends TestCase
 
         $this->post($this->member->renewalUrl(2027), $this->payload());
         Payment::sole()->update(['cawl_payment_id' => '9000030_1', 'status_code' => 5]);
+        $this->travel(15)->minutes();
 
-        $this->artisan('payments:capture-authorised')->assertSuccessful();
+        $this->artisan('payments:capture-authorised --renewals')->assertSuccessful();
 
         $this->assertTrue($this->member->hasMembershipFor(2027));
         Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
@@ -636,6 +654,19 @@ class RenewalTest extends TestCase
     /**
      * @param  array<string, mixed>  $attributes
      */
+    private function assertConfirmationEmailSays(string $text): void
+    {
+        Notification::assertSentOnDemand(
+            FormSubmissionConfirmationNotification::class,
+            fn (FormSubmissionConfirmationNotification $notification): bool => str_contains((string) $notification->toMail(new \stdClass)->render(), $text),
+        );
+    }
+
+    private function confirmationEmail(FormSubmission $submission): string
+    {
+        return (string) (new FormSubmissionConfirmationNotification($submission, 'access-token'))->toMail(new \stdClass)->render();
+    }
+
     private function memberFrom(array $attributes): Member
     {
         $form = AidantAdhesionForm::factory()->completed()->create($attributes);

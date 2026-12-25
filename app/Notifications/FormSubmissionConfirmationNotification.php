@@ -2,6 +2,7 @@
 
 namespace App\Notifications;
 
+use App\Models\AidantAdhesionForm;
 use App\Models\FormSubmission;
 use App\Models\Payment;
 use Illuminate\Bus\Queueable;
@@ -39,6 +40,7 @@ class FormSubmissionConfirmationNotification extends Notification implements Sho
                 'accessUrl' => $url,
                 'submitterName' => $name,
                 'paymentInfo' => $this->getPaymentInfo(),
+                'renewedYear' => $this->renewedYear(),
                 'submissionNoun' => $isAdhesion ? 'adhésion' : 'soumission',
                 'submissionNounPlural' => $isAdhesion ? 'adhésions' : 'soumissions',
             ]);
@@ -60,6 +62,22 @@ class FormSubmissionConfirmationNotification extends Notification implements Sho
             'currency' => $payment->currency,
             'merchantReference' => $payment->merchant_reference,
         ];
+    }
+
+    /**
+     * The year a renewal gives a membership for, once that membership is active.
+     */
+    private function renewedYear(): ?int
+    {
+        $form = $this->submission->formable;
+
+        if (! $form instanceof AidantAdhesionForm || $form->kind !== AidantAdhesionForm::KIND_RENEWAL) {
+            return null;
+        }
+
+        $year = $form->membershipYear();
+
+        return $form->member?->hasMembershipFor($year) ? $year : null;
     }
 
     public function toArray(object $notifiable): array
