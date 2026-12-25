@@ -6,10 +6,12 @@ use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\ReleasePayment;
 use App\Actions\SyncAdhesionFormPaymentStatus;
 use App\Models\AidantAdhesionForm;
+use App\Models\Membership;
 use App\Models\Payment;
 use App\Services\CawlPaymentService;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
+use OnlinePayments\Sdk\ResponseException;
 use Throwable;
 
 class CaptureAuthorisedPayments extends Command
@@ -123,9 +125,25 @@ class CaptureAuthorisedPayments extends Command
         int &$failed,
         int &$expired,
     ): void {
-        $wasAwaitingCapture = $payment->status === 'pending';
+        $lock = $payment->captureLock();
+
+        if (! $lock->get()) {
+            $skipped++;
+
+            return;
+        }
 
         try {
+            $payment->refresh();
+
+            if ($payment->status !== 'authorized' && ! $payment->isAwaitingCapture()) {
+                $skipped++;
+
+                return;
+            }
+
+            $wasAwaitingCapture = $payment->status === 'pending';
+
             // Always verify the real status on CAWL before attempting capture —
             // authorisations from weeks ago may have already expired.
             $result = $this->cawlPaymentService->getPaymentStatus($payment->cawl_payment_id);
@@ -168,15 +186,37 @@ class CaptureAuthorisedPayments extends Command
                     $payment->id,
                     $payment->merchant_reference,
                 ));
-                // CAWL has just said it is not captured, whatever we had saved.
-                $payment->update(['status' => 'pending', 'status_code' => $result['status_code']]);
-                ($this->releasePayment)($payment);
-                $this->settleSubmission($payment, $wasAwaitingCapture);
+                $this->release($payment, $result['status_code'], $wasAwaitingCapture);
 
                 return;
             }
 
-            $this->cawlPaymentService->capturePayment($payment->cawl_payment_id, $payment->amount_cents);
+            if ($this->mayBePaidOtherwise($payment)) {
+                $skipped++;
+
+                return;
+            }
+
+            try {
+                $this->cawlPaymentService->capturePayment($payment->cawl_payment_id, $payment->amount_cents);
+            } catch (ResponseException $exception) {
+                if (! $payment->isOlderThanAnAuthorisation()) {
+                    throw $exception;
+                }
+
+                // CAWL keeps reporting it as authorised, so it would be tried again forever.
+                $expired++;
+                $this->newLine();
+                $this->warn(sprintf(
+                    '  Payment %s (%s): released, its authorisation has expired.',
+                    $payment->id,
+                    $payment->merchant_reference,
+                ));
+                $this->release($payment, $result['status_code'], $wasAwaitingCapture);
+
+                return;
+            }
+
             $payment->update(['status' => 'captured', 'status_code' => $result['status_code']]);
             $this->settleSubmission($payment, $wasAwaitingCapture);
             $captured++;
@@ -189,7 +229,19 @@ class CaptureAuthorisedPayments extends Command
                 $payment->merchant_reference,
                 $e->getMessage(),
             ));
+        } finally {
+            $lock->release();
         }
+    }
+
+    /**
+     * Give up a payment that CAWL has just reported as not captured, whatever we had saved.
+     */
+    private function release(Payment $payment, ?int $statusCode, bool $wasAwaitingCapture): void
+    {
+        $payment->update(['status' => 'pending', 'status_code' => $statusCode]);
+        ($this->releasePayment)($payment);
+        $this->settleSubmission($payment, $wasAwaitingCapture);
     }
 
     /**
@@ -199,24 +251,50 @@ class CaptureAuthorisedPayments extends Command
      */
     private function isPaidOtherwise(Payment $payment): bool
     {
+        $membership = $this->membershipThroughAnotherForm($payment);
+
+        return ($membership && $membership->payment?->status !== 'authorized')
+            || $this->otherPayments($payment)->where('status', 'captured')->exists();
+    }
+
+    /**
+     * Whether another payment may still pay for the same thing, but its money is not collected yet.
+     * This one is neither captured nor given up until the outcome of the other is known.
+     */
+    private function mayBePaidOtherwise(Payment $payment): bool
+    {
+        return $this->membershipThroughAnotherForm($payment) !== null
+            || ($payment->status === 'pending' && $this->otherPayments($payment)->where('status', 'authorized')->exists());
+    }
+
+    /**
+     * The membership a renewal would pay for a second time. Its form may have been deleted since.
+     */
+    private function membershipThroughAnotherForm(Payment $payment): ?Membership
+    {
         $form = $payment->formSubmission?->formable;
 
-        if ($form instanceof AidantAdhesionForm && $form->kind === AidantAdhesionForm::KIND_RENEWAL) {
-            $isMemberThroughAnotherForm = (bool) $form->member?->memberships()
-                ->where('year', $form->membershipYear())
-                ->where('aidant_adhesion_form_id', '!=', $form->id)
-                ->exists();
-
-            if ($isMemberThroughAnotherForm) {
-                return true;
-            }
+        if (! $form instanceof AidantAdhesionForm || $form->kind !== AidantAdhesionForm::KIND_RENEWAL) {
+            return null;
         }
 
+        return $form->member?->memberships()
+            ->where('year', $form->membershipYear())
+            ->where(fn (Builder $query) => $query
+                ->whereNull('aidant_adhesion_form_id')
+                ->orWhere('aidant_adhesion_form_id', '!=', $form->id))
+            ->with('payment')
+            ->first();
+    }
+
+    /**
+     * @return Builder<Payment>
+     */
+    private function otherPayments(Payment $payment): Builder
+    {
         return Payment::query()
             ->where('form_submission_id', $payment->form_submission_id)
-            ->whereKeyNot($payment->id)
-            ->whereIn('status', $payment->status === 'pending' ? ['captured', 'authorized'] : ['captured'])
-            ->exists();
+            ->whereKeyNot($payment->id);
     }
 
     /**
