@@ -186,6 +186,7 @@ class RenewalFoundationsTest extends TestCase
         $paid = AidantAdhesionForm::sole();
         $paid->submission->payments()->update(['status' => 'captured']);
         $coupon->update(['is_active' => false]);
+        $this->travel(2)->days();
 
         $this->post(route('forms.adhesion.store'), $this->adhesionPayload('GRATUIT', ['pending_form_id' => $paid->id]));
 

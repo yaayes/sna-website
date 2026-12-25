@@ -21,6 +21,8 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
+use OnlinePayments\Sdk\Domain\ErrorResponse;
+use OnlinePayments\Sdk\ReferenceException;
 use Tests\TestCase;
 
 class RenewalTest extends TestCase
@@ -416,13 +418,77 @@ class RenewalTest extends TestCase
             $mock->shouldReceive('createHostedCheckout')->twice()->andReturnUsing(fn (): array => [
                 'hosted_checkout_id' => fake()->uuid(), 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
             ]);
-            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new \RuntimeException('Not found'));
+            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new ReferenceException(404, new ErrorResponse));
         });
         $url = $this->member->renewalUrl(2027);
 
         $this->post($url, $this->payload());
         $this->get($url)->assertOk();
         $this->post($url, $this->payload())->assertRedirect('https://payment.example/checkout');
+    }
+
+    public function test_member_cannot_pay_again_while_cawl_does_not_answer(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new \RuntimeException('CAWL is down'));
+        });
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $changed = $this->payload();
+        $changed['aidants'][0]['commune'] = 'Nouvelle Commune';
+        $this->post($url, $changed)->assertRedirect($url);
+        $this->get($url)->assertInertia(fn ($page) => $page
+            ->where('renewal.lastPayment', 'unverified')
+            ->where('prefillData.aidants.0.commune', 'Nouvelle Commune'));
+
+        $this->assertSame(1, Payment::count());
+    }
+
+    public function test_member_renews_for_free_while_cawl_does_not_answer_and_only_the_donation_waits(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andThrow(new \RuntimeException('CAWL is down'));
+        });
+        Coupon::factory()->create(['code' => 'OFFERT', 'discount_cents' => 2000, 'scope' => Coupon::SCOPE_RENEWAL]);
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->post($url, [...$this->payload(), 'coupon_code' => 'OFFERT', 'don_amount' => '10'])->assertRedirect($url);
+
+        $this->assertTrue($this->member->hasMembershipFor(2027));
+        $this->assertSame(1, Payment::count());
+        $this->get($url)->assertInertia(fn ($page) => $page->where('status', 'renewed')->where('donationFailed', true));
+        Notification::assertSentOnDemandTimes(FormSubmissionConfirmationNotification::class, 1);
+    }
+
+    public function test_the_fee_is_no_longer_collected_once_a_coupon_renews_the_membership(): void
+    {
+        $this->mock(CawlPaymentService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('createHostedCheckout')->once()->andReturn([
+                'hosted_checkout_id' => 'hco', 'redirect_url' => 'https://payment.example/checkout', 'returnmac' => 'mac',
+            ]);
+            $mock->shouldReceive('getHostedCheckoutStatus')->andReturn([
+                'status' => 'PENDING_CAPTURE', 'status_code' => 5, 'cawl_payment_id' => '9000030_1', 'raw' => [],
+            ]);
+            $mock->shouldReceive('capturePayment')->andThrow(new \RuntimeException('Capture failed'));
+            $mock->shouldReceive('cancelPayment')->once()->with('9000030_1');
+        });
+        Coupon::factory()->create(['code' => 'OFFERT', 'discount_cents' => 2000, 'scope' => Coupon::SCOPE_RENEWAL]);
+        $url = $this->member->renewalUrl(2027);
+
+        $this->post($url, $this->payload());
+        $this->returnFromPayment();
+        $this->post($url, [...$this->payload(), 'coupon_code' => 'OFFERT'])->assertRedirect($url);
+
+        $this->assertTrue($this->member->hasMembershipFor(2027));
+        $this->assertSame('cancelled', Payment::sole()->status);
     }
 
     // ─── Rules ──────────────────────────────────────────────────────────────────

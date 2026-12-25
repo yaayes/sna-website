@@ -7,6 +7,7 @@ use OnlinePayments\Sdk\Client;
 use OnlinePayments\Sdk\Communicator;
 use OnlinePayments\Sdk\CommunicatorConfiguration;
 use OnlinePayments\Sdk\Domain\AmountOfMoney;
+use OnlinePayments\Sdk\Domain\CancelPaymentRequest;
 use OnlinePayments\Sdk\Domain\CapturePaymentRequest;
 use OnlinePayments\Sdk\Domain\CreateHostedCheckoutRequest;
 use OnlinePayments\Sdk\Domain\Feedbacks;
@@ -32,6 +33,8 @@ class CawlPaymentService
             config('cawl.api_secret'),
             $apiEndpoint,
             'SNA-Website',
+            connectTimeout: config('cawl.connect_timeout'),
+            readTimeout: config('cawl.read_timeout'),
         );
 
         $authenticator = new V1HmacAuthenticator($config);
@@ -141,6 +144,17 @@ class CawlPaymentService
             ->merchant($this->merchantId)
             ->payments()
             ->capturePayment($paymentId, $body);
+    }
+
+    /**
+     * Release the whole amount of an authorised payment that was not captured.
+     */
+    public function cancelPayment(string $paymentId): void
+    {
+        $this->client
+            ->merchant($this->merchantId)
+            ->payments()
+            ->cancelPayment($paymentId, new CancelPaymentRequest);
     }
 
     /**

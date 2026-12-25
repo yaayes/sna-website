@@ -1,5 +1,6 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import type { FormEventHandler } from 'react';
+import PaymentBlockedAlert from '@/components/payment-blocked-alert';
 import PublicSiteHeader from '@/components/public-site-header';
 import forms from '@/routes/forms';
 
@@ -274,6 +275,10 @@ export default function SoutienPage() {
                             onSubmit={handleSubmit}
                             className="space-y-6 rounded-3xl border border-gray-100 bg-white p-8 shadow-sm"
                         >
+                            <PaymentBlockedAlert
+                                errors={errors}
+                                processing={processing}
+                            />
                             <h2 className="text-sm font-bold tracking-wide text-sna-teal-dark uppercase">
                                 A. Informations du membre
                             </h2>

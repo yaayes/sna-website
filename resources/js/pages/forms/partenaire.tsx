@@ -1,6 +1,7 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import type { FormEventHandler } from 'react';
 import { useState } from 'react';
+import PaymentBlockedAlert from '@/components/payment-blocked-alert';
 import PublicSiteHeader from '@/components/public-site-header';
 import forms from '@/routes/forms';
 
@@ -202,6 +203,10 @@ export default function PartenairePage() {
                             onSubmit={handleSubmit}
                             className="space-y-6 rounded-3xl border border-gray-100 bg-gray-50 p-8 shadow-sm"
                         >
+                            <PaymentBlockedAlert
+                                errors={errors}
+                                processing={processing}
+                            />
                             {/* Section A: Organization Info */}
                             <div className="space-y-4">
                                 <h3 className="text-base font-bold text-gray-800">

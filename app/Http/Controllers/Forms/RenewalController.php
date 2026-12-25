@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
-use App\Actions\RefreshPaymentStatus;
-use App\Actions\SyncAdhesionFormPaymentStatus;
+use App\Actions\RefreshPendingPayments;
+use App\Actions\ReleasePayment;
 use App\Actions\SyncAdhesionMembership;
 use App\Concerns\HandlesAdhesionSubmissions;
 use App\Http\Controllers\Controller;
@@ -16,10 +16,10 @@ use App\Models\Payment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
-use Throwable;
 
 /**
  * Yearly renewal of a membership, opened from the member's personal signed link.
@@ -30,6 +30,8 @@ class RenewalController extends Controller
 
     public const PAYMENT_FORM_SESSION_KEY = 'renewal_payment_form_id';
 
+    private const DONATION_HELD_SESSION_KEY = 'renewal_donation_held';
+
     public function show(Request $request, int $member, int $year): Response
     {
         $renewingMember = $request->hasValidRelativeSignature() ? Member::find($member) : null;
@@ -38,13 +40,13 @@ class RenewalController extends Controller
             return $this->statusPage($request, 'invalid', Response::HTTP_FORBIDDEN);
         }
 
-        $this->refreshPendingPayments($renewingMember, $year);
+        $blockingStatus = $this->refreshPendingPayments($renewingMember, $year);
 
         if ($renewingMember->hasMembershipFor($year)) {
             return $this->statusPage($request, 'renewed', Response::HTTP_OK, [
                 'year' => $year,
                 'memberName' => $renewingMember->prenom,
-                'donationFailed' => $this->donationFailed($renewingMember, $year),
+                'donationFailed' => session(self::DONATION_HELD_SESSION_KEY, false) || $this->donationFailed($renewingMember, $year),
             ]);
         }
 
@@ -60,7 +62,9 @@ class RenewalController extends Controller
                 'submitUrl' => $request->getRequestUri(),
                 'lastPayment' => match (true) {
                     $lastPayment === null => null,
-                    $payments->clone()->awaitingCapture()->exists() => 'awaiting_capture',
+                    // CAWL does not answer, unlike "unconfirmed": a checkout the member seems to have left.
+                    $blockingStatus === RefreshPendingPayments::UNCONFIRMED => 'unverified',
+                    $blockingStatus === RefreshPendingPayments::AWAITING_CAPTURE => 'awaiting_capture',
                     $lastPayment->isFailed() => 'failed',
                     default => 'unconfirmed',
                 },
@@ -90,13 +94,18 @@ class RenewalController extends Controller
 
         // A payment made in the meantime must complete the renewal, not be asked for twice.
         $renewingMember = Member::findOrFail($member);
-        $this->refreshPendingPayments($renewingMember, $year);
+        $blockingStatus = $this->refreshPendingPayments($renewingMember, $year);
 
-        if ($renewingMember->pendingRenewal($year)?->submission?->payments()->awaitingCapture()->exists()) {
+        if ($blockingStatus !== null && $feeDueCents > 0) {
+            // The coupon and the donation stay those of the earlier payment, which may still go through.
+            $renewingMember->pendingRenewal($year)?->update(Arr::except($this->adhesionAttributes($validated), ['coupon_code']));
+
             return redirect()->to($request->getRequestUri());
         }
 
-        [$submission, $checkoutUrl] = DB::transaction(function () use ($member, $year, $attributes, $feeDueCents, $donationCents): array {
+        $earlierPayments = $renewingMember->pendingRenewal($year)?->submission?->payments()->where('status', 'pending')->get() ?? collect();
+
+        [$submission, $checkoutUrl] = DB::transaction(function () use ($member, $year, $attributes, $feeDueCents, $donationCents, $blockingStatus): array {
             // Submitting twice at the same time must not create two renewals.
             $renewingMember = Member::query()->lockForUpdate()->findOrFail($member);
 
@@ -112,7 +121,8 @@ class RenewalController extends Controller
                 (new SyncAdhesionMembership)($form);
             }
 
-            $totalCents = $feeDueCents + ($donationCents ?? 0);
+            // A coupon covers the fee: only the donation has to wait for the earlier payment.
+            $totalCents = $blockingStatus === null ? $feeDueCents + ($donationCents ?? 0) : 0;
             $checkoutUrl = $totalCents > 0 ? $this->startCheckout($submission, $totalCents, 'REN') : null;
 
             session()->put(self::PAYMENT_FORM_SESSION_KEY, $form->id);
@@ -122,7 +132,13 @@ class RenewalController extends Controller
 
         // The membership is active, whether or not the member goes on to pay the donation.
         if ($submission !== null && $feeDueCents === 0) {
+            // They were for the fee, which the coupon now covers.
+            $earlierPayments->each(app(ReleasePayment::class));
             (new NotifyOnFormSubmissionCreated)($submission);
+        }
+
+        if ($submission !== null && $blockingStatus !== null && $donationCents > 0) {
+            session()->flash(self::DONATION_HELD_SESSION_KEY, true);
         }
 
         return $checkoutUrl !== null
@@ -147,26 +163,13 @@ class RenewalController extends Controller
 
     /**
      * Ask CAWL about the renewal's payments whose outcome is unknown, and complete the renewal if
-     * one of them succeeded.
+     * one of them succeeded. Returns why the member must not pay again, or null if they can.
      */
-    private function refreshPendingPayments(Member $member, int $year): void
+    private function refreshPendingPayments(Member $member, int $year): ?string
     {
         $submission = $member->pendingRenewal($year)?->submission;
 
-        foreach ($submission?->payments()->where('status', 'pending')->get() ?? [] as $payment) {
-            try {
-                app(RefreshPaymentStatus::class)($payment);
-            } catch (Throwable $exception) {
-                // CAWL forgets old checkouts, which must not prevent the member from renewing.
-                report($exception);
-                $payment->refresh();
-            }
-
-            if ($payment->isSuccessful()) {
-                (new SyncAdhesionFormPaymentStatus)($submission);
-                (new NotifyOnFormSubmissionCreated)($submission);
-            }
-        }
+        return $submission ? app(RefreshPendingPayments::class)($submission->payments()->getQuery()) : null;
     }
 
     /**

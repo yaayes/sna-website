@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Forms;
 
 use App\Actions\NotifyOnFormSubmissionCreated;
+use App\Concerns\PreventsDoublePayments;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StorePartenaireFormRequest;
 use App\Models\FormSubmission;
@@ -20,6 +21,10 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class PartenaireFormController extends Controller
 {
+    use PreventsDoublePayments;
+
+    private const PAYMENT_FORM_SESSION_KEY = 'partenaire_payment_form_id';
+
     public function show(): Response
     {
         return Inertia::render('forms/partenaire', [
@@ -29,7 +34,7 @@ class PartenaireFormController extends Controller
         ]);
     }
 
-    public function store(StorePartenaireFormRequest $request): RedirectResponse|SymfonyResponse
+    public function store(StorePartenaireFormRequest $request): RedirectResponse|Response|SymfonyResponse
     {
         $validated = $request->validated();
         $pendingFormId = $validated['pending_form_id'] ?? null;
@@ -42,36 +47,44 @@ class PartenaireFormController extends Controller
         $membershipFeeCents = (int) config('cawl.partenaire_fee_cents');
         $totalCents = $membershipFeeCents + ($donAmountCents ?? 0);
 
-        return DB::transaction(function () use ($validated, $pendingFormId, $attachments, $totalCents) {
-            if ($pendingFormId) {
-                $form = PartenaireForm::whereKey($pendingFormId)
-                    ->where('email', $validated['email'])
-                    ->first();
+        // The client-supplied id is only trusted for the form this session was just sent to pay for.
+        $retriedForm = $pendingFormId !== null && (int) $pendingFormId === session(self::PAYMENT_FORM_SESSION_KEY)
+            ? PartenaireForm::find($pendingFormId)
+            : null;
 
-                if ($form) {
-                    $submission = $form->submission;
-                    $isPaid = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
+        [$earlierPaymentStatus, $retriedForm] = $totalCents > 0
+            ? $this->checkEarlierPayment(PartenaireForm::class, ['organisation_name'], $validated, $retriedForm)
+            : [null, $retriedForm];
 
-                    if ($isPaid) {
-                        return back()->with('success', 'Votre demande de partenariat a bien ete enregistree. Un email de confirmation vous a ete envoye.');
-                    }
+        if ($earlierPaymentStatus !== null) {
+            return $this->blockedByEarlierPayment($earlierPaymentStatus, 'forms.partenaire.page');
+        }
 
-                    $form->update($validated);
-                    $this->storeAttachments($form, $attachments);
+        return DB::transaction(function () use ($validated, $retriedForm, $attachments, $totalCents) {
+            if ($retriedForm) {
+                $form = $retriedForm;
+                $submission = $form->submission;
+                $isPaid = $submission?->payments()->whereIn('status', ['captured', 'authorized'])->exists();
 
-                    if (! $submission) {
-                        $submission = FormSubmission::create([
-                            'email' => $form->email,
-                            'type' => 'partenaire',
-                            'formable_type' => PartenaireForm::class,
-                            'formable_id' => $form->id,
-                            'access_token' => Str::random(64),
-                            'token_expires_at' => now()->addDays(30),
-                        ]);
-                    }
-
-                    return $this->redirectToPaymentOrSuccess($submission, $totalCents);
+                if ($isPaid) {
+                    return back()->with('success', 'Votre demande de partenariat a bien ete enregistree. Un email de confirmation vous a ete envoye.');
                 }
+
+                $form->update($validated);
+                $this->storeAttachments($form, $attachments);
+
+                if (! $submission) {
+                    $submission = FormSubmission::create([
+                        'email' => $form->email,
+                        'type' => 'partenaire',
+                        'formable_type' => PartenaireForm::class,
+                        'formable_id' => $form->id,
+                        'access_token' => Str::random(64),
+                        'token_expires_at' => now()->addDays(30),
+                    ]);
+                }
+
+                return $this->redirectToPaymentOrSuccess($submission, $totalCents);
             }
 
             $form = PartenaireForm::create($validated);
@@ -127,6 +140,8 @@ class PartenaireFormController extends Controller
                 'currency' => 'EUR',
                 'status' => 'pending',
             ]);
+
+            session()->put(self::PAYMENT_FORM_SESSION_KEY, $submission->formable_id);
 
             return Inertia::location($checkout['redirect_url']);
         }

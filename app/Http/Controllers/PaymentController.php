@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Actions\NotifyOnFormSubmissionCreated;
 use App\Actions\RefreshPaymentStatus;
 use App\Actions\SyncAdhesionFormPaymentStatus;
+use App\Concerns\PreventsDoublePayments;
 use App\Http\Controllers\Forms\RenewalController;
 use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
@@ -24,6 +25,8 @@ use Throwable;
 
 class PaymentController extends Controller
 {
+    use PreventsDoublePayments;
+
     public function __construct(private readonly CawlPaymentService $cawlPaymentService) {}
 
     /**
@@ -41,12 +44,14 @@ class PaymentController extends Controller
 
         $submission = $payment->formSubmission()->with('formable')->first();
 
+        $isUnconfirmed = false;
+
         try {
             app(RefreshPaymentStatus::class)($payment);
         } catch (Throwable $exception) {
-            // The renewal page explains where the payment stands. The other forms have no such page.
-            throw_unless($this->isRenewal($submission?->formable), $exception);
             report($exception);
+            $payment->refresh();
+            $isUnconfirmed = true;
         }
 
         if ($submission) {
@@ -69,6 +74,11 @@ class PaymentController extends Controller
             return $this->returnToRenewal($form);
         }
 
+        // Going back to the form would invite the customer to pay again.
+        if ($isUnconfirmed && $payment->isAwaitingCapture()) {
+            return $this->paymentStatusPage('awaiting_capture');
+        }
+
         if ($form && $formType) {
             $prefillData = $this->buildPrefillData($formType, $form);
 
@@ -81,12 +91,19 @@ class PaymentController extends Controller
 
             $routeName = "forms.{$formType}.page";
 
+            // The answers wait there in case the customer left without paying.
+            if ($isUnconfirmed) {
+                return $this->paymentStatusPage('unconfirmed', route($routeName));
+            }
+
             if (Route::has($routeName)) {
                 return Inertia::location(route($routeName));
             }
         }
 
-        return Inertia::location(route('forms.adhesion.page'));
+        return $isUnconfirmed
+            ? $this->paymentStatusPage('unconfirmed')
+            : Inertia::location(route('forms.adhesion.page'));
     }
 
     private function isRenewal(mixed $form): bool

@@ -16,6 +16,12 @@ class Payment extends Model
     /** CAWL status codes of the PENDING_CAPTURE status. */
     private const PENDING_CAPTURE_CODES = [5, 56];
 
+    /** CAWL keeps a final authorisation for 7 days. A capture refused later leaves it unchanged. */
+    private const AUTHORISATION_DAYS = 7;
+
+    /** Within this time, a second payment is taken for a mistake rather than another donation. */
+    private const RECENTLY_PAID_HOURS = 24;
+
     protected $fillable = [
         'form_submission_id',
         'merchant_reference',
@@ -26,7 +32,20 @@ class Payment extends Model
         'cawl_payment_id',
         'status_code',
         'raw_response',
+        'release_requested_at',
     ];
+
+    /**
+     * Keep the time the payment first succeeded: it is saved again when its capture is confirmed.
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (Payment $payment): void {
+            if ($payment->isSuccessful()) {
+                $payment->paid_at ??= now();
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -34,6 +53,8 @@ class Payment extends Model
             'amount_cents' => 'integer',
             'status_code' => 'integer',
             'raw_response' => 'array',
+            'paid_at' => 'datetime',
+            'release_requested_at' => 'datetime',
         ];
     }
 
@@ -53,13 +74,53 @@ class Payment extends Model
     }
 
     /**
-     * Authorised by the customer's bank, but the money could not be collected yet.
+     * Authorised by the customer's bank, but the money could not be collected yet. Leaves out the
+     * payments given up: they must never be captured.
      *
      * @param  Builder<Payment>  $query
      */
     public function scopeAwaitingCapture(Builder $query): void
     {
-        $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES);
+        $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES)->whereNull('release_requested_at');
+    }
+
+    /**
+     * Given up, but still authorised at CAWL.
+     *
+     * @param  Builder<Payment>  $query
+     */
+    public function scopeAwaitingRelease(Builder $query): void
+    {
+        $query->where('status', 'pending')->whereIn('status_code', self::PENDING_CAPTURE_CODES)->whereNotNull('release_requested_at');
+    }
+
+    public function isAwaitingCapture(): bool
+    {
+        return $this->isAuthorised() && $this->release_requested_at === null;
+    }
+
+    /**
+     * Whether CAWL holds an authorisation that was neither collected nor cancelled.
+     */
+    public function isAuthorised(): bool
+    {
+        return $this->status === 'pending' && in_array($this->status_code, self::PENDING_CAPTURE_CODES, true);
+    }
+
+    /**
+     * Whether a second payment now would be a mistake rather than another donation.
+     */
+    public function isRecentlyPaid(): bool
+    {
+        return $this->isSuccessful() && $this->paid_at?->gte(now()->subHours(self::RECENTLY_PAID_HOURS));
+    }
+
+    /**
+     * Whether it is too late to collect a payment that is still pending.
+     */
+    public function authorisationHasExpired(): bool
+    {
+        return $this->status === 'pending' && $this->created_at->lte(now()->subDays(self::AUTHORISATION_DAYS));
     }
 
     public function isFailed(): bool
