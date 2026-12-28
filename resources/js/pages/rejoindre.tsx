@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import PublicSiteHeader from '@/components/public-site-header';
+import RenewalBanner from '@/components/renewal-banner';
 
 /* ─────────────────────────────────────────────
    Inline SVG icons
@@ -65,7 +66,7 @@ const ArrowRightIcon = ({ className = 'h-4 w-4' }: { className?: string }) => (
     </svg>
 );
 
-export default function RejoindreePage() {
+export default function RejoindreePage({ renewalYear }: { renewalYear: number }) {
     return (
         <>
             <Head title="Adhérer au SNA — Syndicat National des Aidants">
@@ -106,6 +107,7 @@ export default function RejoindreePage() {
                     {/* ── Cards ── */}
                     <section className="bg-white px-6 pb-24">
                         <div className="mx-auto max-w-5xl">
+                            <RenewalBanner renewalYear={renewalYear} className="mb-8" />
                             <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
                                 {/* ── Je suis aidant : Adhésion ── */}
                                 <div className="flex flex-col gap-6 rounded-3xl bg-linear-to-b from-sna-teal to-sna-teal-dark p-8 shadow-xl shadow-sna-teal/25 transition-transform hover:-translate-y-1">

@@ -40,7 +40,7 @@ class SyncAdhesionMembership
     /**
      * Build the member's membership for a year from their completed adhesion forms, anchored on
      * the form with a successful payment, otherwise the oldest one. Removes the membership when
-     * no completed form is left for that year.
+     * no completed form is left for that year, unless its form was deleted: that does not end it.
      */
     public function syncYear(Member $member, int $year): ?Membership
     {
@@ -54,7 +54,7 @@ class SyncAdhesionMembership
             ->get();
 
         if ($forms->isEmpty()) {
-            $member->memberships()->where('year', $year)->delete();
+            $member->memberships()->where('year', $year)->whereNotNull('aidant_adhesion_form_id')->delete();
 
             return null;
         }

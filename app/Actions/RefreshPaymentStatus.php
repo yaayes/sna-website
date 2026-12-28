@@ -10,6 +10,9 @@ class RefreshPaymentStatus
     /** CAWL answers about a hosted checkout for three hours, and about its payment at any time. */
     private const CHECKOUT_LIFETIME_HOURS = 3;
 
+    /** Longer than a capture takes, so that waiting for another one tells how it ended. */
+    private const CAPTURE_WAIT_SECONDS = 20;
+
     public function __construct(private readonly CawlPaymentService $cawlPaymentService) {}
 
     /**
@@ -58,15 +61,35 @@ class RefreshPaymentStatus
         $payment->fill(['cawl_payment_id' => $cawlPaymentId, 'status_code' => $statusCode])->save();
 
         if (strtoupper($cawlStatus) === 'PENDING_CAPTURE' && $cawlPaymentId) {
-            if ($payment->refresh()->release_requested_at !== null) {
-                app(ReleasePayment::class)($payment);
+            $payment->captureLock()->block(self::CAPTURE_WAIT_SECONDS, fn () => $this->capture($payment, $cawlStatus, $cawlPaymentId));
 
-                return;
-            }
-
-            $this->cawlPaymentService->capturePayment($cawlPaymentId, $payment->amount_cents);
+            return;
         }
 
+        $this->saveStatus($payment, $cawlStatus);
+    }
+
+    private function capture(Payment $payment, string $cawlStatus, string $cawlPaymentId): void
+    {
+        $statusBeforeWaiting = $payment->status;
+        $payment->refresh();
+
+        if ($payment->release_requested_at !== null) {
+            app(ReleasePayment::class)($payment);
+
+            return;
+        }
+
+        if ($payment->isSuccessful() && $payment->status !== $statusBeforeWaiting) {
+            return;
+        }
+
+        $this->cawlPaymentService->capturePayment($cawlPaymentId, $payment->amount_cents);
+        $this->saveStatus($payment, $cawlStatus);
+    }
+
+    private function saveStatus(Payment $payment, string $cawlStatus): void
+    {
         // The webhook may have saved "captured" while the capture was running: never go back from it.
         Payment::query()
             ->whereKey($payment->id)
