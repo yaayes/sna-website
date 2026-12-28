@@ -97,6 +97,9 @@ class RenewalLinkTest extends TestCase
 
                 $this->assertSame('Votre adhésion au SNA pour 2027 est déjà active', $mail->subject);
                 $this->assertStringContainsString('votre adhésion 2027 est déjà active', (string) $mail->render());
+                $this->assertStringContainsString('favicon-96x96.png', (string) $mail->render());
+                $this->assertStringNotContainsString('All rights reserved', (string) $mail->render());
+                $this->assertStringContainsString('Bien cordialement,<br>Syndicat National des Aidants', (string) $mail->render());
 
                 return true;
             },

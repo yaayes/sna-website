@@ -23,12 +23,7 @@ class FormAccessLinkNotification extends Notification
 
         return (new MailMessage)
             ->subject('Accédez à vos formulaires SNA')
-            ->greeting('Bonjour,')
-            ->line('Vous avez demandé un lien pour accéder à vos formulaires soumis sur le site du SNA.')
-            ->line('Ce lien est valable **1 heure** et ne peut être utilisé qu\'une seule fois.')
-            ->action('Accéder à mes formulaires', $url)
-            ->line('Si vous n\'avez pas fait cette demande, ignorez simplement cet email.')
-            ->salutation('Cordialement, l\'équipe SNA');
+            ->view('emails.form-access-link', ['accessUrl' => $url]);
     }
 
     public function toArray(object $notifiable): array

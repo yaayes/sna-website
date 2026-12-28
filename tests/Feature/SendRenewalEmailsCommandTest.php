@@ -195,6 +195,7 @@ class SendRenewalEmailsCommandTest extends TestCase
         $this->assertStringContainsString('RENOUV10', $html);
         $this->assertStringContainsString('−10 €', $html);
         $this->assertStringContainsString('31 janvier 2027', $html);
+        $this->assertStringContainsString('Bien cordialement,<br>Syndicat National des Aidants', $html);
         $this->assertStringContainsString('appliquée automatiquement', $html);
 
         preg_match('/href="([^"]+)" class="cta-button"/', $html, $matches);
@@ -219,6 +220,19 @@ class SendRenewalEmailsCommandTest extends TestCase
         $this->assertStringContainsString('à la place de celui qui y figure déjà', $html);
         $this->assertStringContainsString('−10 €', $html);
         $this->assertStringNotContainsString('AUTRE5', $html);
+    }
+
+    public function test_email_only_asks_to_pay_when_something_is_left_to_pay(): void
+    {
+        $email = new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027);
+
+        $this->assertStringContainsString('puis de régler votre cotisation', (string) $email->toMail(new AnonymousNotifiable)->render());
+
+        Coupon::query()->update(['discount_cents' => 2000]);
+
+        $html = (string) $email->toMail(new AnonymousNotifiable)->render();
+        $this->assertStringContainsString('puis de valider votre renouvellement', $html);
+        $this->assertStringNotContainsString('régler votre cotisation', $html);
     }
 
     public function test_reminder_names_the_coupon_kept_on_the_unpaid_renewal(): void

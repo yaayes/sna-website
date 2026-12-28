@@ -34,10 +34,9 @@ class MembershipAlreadyActiveNotification extends Notification implements Should
     {
         return (new MailMessage)
             ->subject("Votre adhésion au SNA pour {$this->year} est déjà active")
-            ->greeting("Bonjour {$this->member->prenom},")
-            ->line('Vous avez demandé un lien pour renouveler votre adhésion au Syndicat National des Aidants.')
-            ->line("Bonne nouvelle : votre adhésion {$this->year} est déjà active. Vous n'avez rien d'autre à faire, merci de votre soutien !")
-            ->line("Si vous n'avez pas fait cette demande, ignorez simplement cet email.")
-            ->salutation("À très bientôt, l'équipe du Syndicat National des Aidants");
+            ->view('emails.membership-already-active', [
+                'prenom' => $this->member->prenom,
+                'year' => $this->year,
+            ]);
     }
 }

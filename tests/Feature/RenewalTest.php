@@ -211,6 +211,22 @@ class RenewalTest extends TestCase
         $this->assertStringNotContainsString('est active', $this->confirmationEmail($adhesion));
     }
 
+    public function test_confirmation_email_of_a_renewal_is_about_the_renewal(): void
+    {
+        Coupon::factory()->forRenewal()->create(['code' => 'OFFERT', 'discount_cents' => 2000]);
+        $this->post($this->member->renewalUrl(2027), $this->payload(['coupon_code' => 'OFFERT']));
+
+        $submission = FormSubmission::where('formable_id', $this->renewals()->sole()->id)->sole();
+        $mail = (new FormSubmissionConfirmationNotification($submission, 'access-token'))->toMail(new \stdClass);
+        $html = (string) $mail->render();
+
+        $this->assertSame('Votre adhésion au SNA pour 2027 est renouvelée', $mail->subject);
+        $this->assertStringContainsString('Adhésion 2027 renouvelée', $html);
+        $this->assertStringNotContainsString('Accusé de réception', $html);
+        $this->assertSame(1, substr_count($html, 'Merci'));
+        $this->assertStringContainsString('Bien cordialement,<br>Syndicat National des Aidants', $html);
+    }
+
     public function test_failed_donation_does_not_undo_a_free_renewal(): void
     {
         Coupon::factory()->forRenewal()->create(['code' => 'OFFERT', 'discount_cents' => 2000]);

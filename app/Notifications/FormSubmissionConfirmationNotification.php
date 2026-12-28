@@ -30,9 +30,12 @@ class FormSubmissionConfirmationNotification extends Notification implements Sho
 
         $name = $this->submission->getSubmitterName();
         $isAdhesion = $this->submission->isAdhesion();
-        $subject = $name
-            ? 'Merci '.$name.' - Accusé de réception SNA'
-            : 'Accusé de réception - Votre '.($isAdhesion ? 'adhésion' : 'soumission').' SNA';
+        $renewedYear = $this->renewedYear();
+        $subject = match (true) {
+            $renewedYear !== null => "Votre adhésion au SNA pour {$renewedYear} est renouvelée",
+            (bool) $name => 'Merci '.$name.' - Accusé de réception SNA',
+            default => 'Accusé de réception - Votre '.($isAdhesion ? 'adhésion' : 'soumission').' SNA',
+        };
 
         return (new MailMessage)
             ->subject($subject)
@@ -40,7 +43,8 @@ class FormSubmissionConfirmationNotification extends Notification implements Sho
                 'accessUrl' => $url,
                 'submitterName' => $name,
                 'paymentInfo' => $this->getPaymentInfo(),
-                'renewedYear' => $this->renewedYear(),
+                'renewedYear' => $renewedYear,
+                'renewedPrenom' => $renewedYear !== null ? $this->submission->formable->member->prenom : null,
                 'submissionNoun' => $isAdhesion ? 'adhésion' : 'soumission',
                 'submissionNounPlural' => $isAdhesion ? 'adhésions' : 'soumissions',
             ]);
