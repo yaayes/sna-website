@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Coupon;
 use App\Models\Member;
+use App\Models\Membership;
 use App\Notifications\MembershipRenewalNotification;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
@@ -33,8 +34,9 @@ class SendRenewalEmails extends Command
         $limit = $this->option('limit');
         $perMinute = (int) $this->option('per-minute');
 
-        if (! in_array($year, [now()->year, now()->year + 1], true)) {
-            $this->error('The year must be the current year or the next one.');
+        // The website would tell members emailed about another year that they have nothing to renew.
+        if ($year !== Membership::renewalYear()) {
+            $this->error('Members can only renew for '.Membership::renewalYear().' at the moment. The next year opens in December.');
 
             return self::INVALID;
         }

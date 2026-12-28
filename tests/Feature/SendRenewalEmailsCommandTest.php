@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Notification;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -220,6 +221,18 @@ class SendRenewalEmailsCommandTest extends TestCase
         $this->assertStringContainsString('à la place de celui qui y figure déjà', $html);
         $this->assertStringContainsString('−10 €', $html);
         $this->assertStringNotContainsString('AUTRE5', $html);
+    }
+
+    #[TestWith(['2027-11-15 10:00', 2028, 2027])]
+    #[TestWith(['2027-12-01 10:00', 2027, 2028])]
+    public function test_campaign_is_only_for_the_year_the_website_renews(string $date, int $refusedYear, int $acceptedYear): void
+    {
+        $this->travelTo($date);
+
+        $this->artisan('app:send-renewal-emails', ['year' => $refusedYear, '--dry-run' => true])
+            ->expectsOutputToContain("Members can only renew for {$acceptedYear}")
+            ->assertExitCode(2);
+        $this->artisan('app:send-renewal-emails', ['year' => $acceptedYear, '--dry-run' => true])->assertSuccessful();
     }
 
     public function test_email_only_asks_to_pay_when_something_is_left_to_pay(): void
