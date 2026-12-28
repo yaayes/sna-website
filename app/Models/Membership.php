@@ -35,6 +35,16 @@ class Membership extends Model
     }
 
     /**
+     * The year members can currently renew for: the next one from December, otherwise the current one.
+     */
+    public static function renewalYear(): int
+    {
+        $today = now('Europe/Paris');
+
+        return $today->month === 12 ? $today->year + 1 : $today->year;
+    }
+
+    /**
      * Years that have memberships, plus the current year, most recent first.
      *
      * @return array<int, int>

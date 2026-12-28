@@ -24,13 +24,15 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
     public array $backoff = [60, 300];
 
     /**
-     * @param  int|null  $renewalEmailId  The campaign's record of this email, null for a test.
+     * @param  int|null  $renewalEmailId  The campaign's record of this email, null if it is not part of it.
+     * @param  bool  $isRequested  Whether the member asked for their link on the website.
      */
     public function __construct(
         public Member $member,
         public int $year,
         public bool $isReminder = false,
         public ?int $renewalEmailId = null,
+        public bool $isRequested = false,
     ) {}
 
     /**
@@ -56,13 +58,16 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
         $discountCents = min($feeCents, $coupon?->discount_cents ?? 0);
 
         return (new MailMessage)
-            ->subject($this->isReminder
-                ? "Rappel : votre adhésion au SNA pour {$this->year}"
-                : "Renouvelez votre adhésion au SNA pour {$this->year}")
+            ->subject(match (true) {
+                $this->isRequested => "Votre lien pour renouveler votre adhésion au SNA pour {$this->year}",
+                $this->isReminder => "Rappel : votre adhésion au SNA pour {$this->year}",
+                default => "Renouvelez votre adhésion au SNA pour {$this->year}",
+            })
             ->view('emails.membership-renewal', [
                 'prenom' => $this->member->prenom,
                 'year' => $this->year,
                 'isReminder' => $this->isReminder,
+                'isRequested' => $this->isRequested,
                 'renewalUrl' => $this->member->renewalUrl($this->year),
                 'fee' => $this->euros($feeCents),
                 'discount' => $this->euros($discountCents),

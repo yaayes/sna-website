@@ -101,7 +101,13 @@
         <div class="content">
             <p>Bonjour {{ $prenom }},</p>
 
-            @if ($isReminder)
+            @if ($isRequested)
+                <p>
+                    Vous avez demandé votre lien personnel pour renouveler votre adhésion au Syndicat National des
+                    Aidants pour {{ $year }}. Le voici : cela ne prend que quelques minutes.
+                </p>
+                <p>Si vous n'avez pas fait cette demande, ignorez simplement cet email.</p>
+            @elseif ($isReminder)
                 <p>
                     Nous vous avons écrit récemment au sujet de votre adhésion au Syndicat National des Aidants.
                     Sauf erreur de notre part, vous ne l'avez pas encore renouvelée pour {{ $year }}.

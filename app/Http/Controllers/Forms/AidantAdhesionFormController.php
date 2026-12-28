@@ -15,6 +15,7 @@ use App\Models\AidantAdhesionForm;
 use App\Models\Coupon;
 use App\Models\FormSubmission;
 use App\Models\Member;
+use App\Models\Membership;
 use App\Models\Payment;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -44,6 +45,7 @@ class AidantAdhesionFormController extends Controller
             'membershipFeeCents' => config('cawl.membership_fee_cents'),
             'prefillData' => session('adhesion_prefill'),
             'defaultCouponCode' => $defaultCoupon?->code,
+            'renewalYear' => Membership::renewalYear(),
         ]);
     }
 
@@ -62,7 +64,11 @@ class AidantAdhesionFormController extends Controller
         }
 
         if ($coupon->scope === Coupon::SCOPE_RENEWAL) {
-            return response()->json(['valid' => false, 'message' => "Ce code coupon est réservé au renouvellement d'adhésion : utilisez le lien reçu par email."]);
+            return response()->json([
+                'valid' => false,
+                'message' => "Ce code coupon est réservé au renouvellement d'adhésion : utilisez le lien reçu par email.",
+                'is_for_renewal' => true,
+            ]);
         }
 
         return response()->json([

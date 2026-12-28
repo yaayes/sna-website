@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { trackEvent } from '@/lib/analytics';
 import PaymentBlockedAlert from '@/components/payment-blocked-alert';
 import PublicSiteHeader from '@/components/public-site-header';
+import RenewalBanner from '@/components/renewal-banner';
 import forms from '@/routes/forms';
 
 type PageProps = {
@@ -11,6 +12,8 @@ type PageProps = {
     prefillData?: AdhesionFormData & { pending_form_id?: number; coupon_discount_cents?: number } | null;
     defaultCouponCode?: string | null;
     renewal?: Renewal | null;
+    /** The year members can renew for, only sent to the public page. */
+    renewalYear?: number;
 };
 
 /** Set when a member renews from their personal link, instead of joining from the public page. */
@@ -335,11 +338,11 @@ function AdhesionStepper({
     );
 }
 
-function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, renewal }: PageProps) {
+function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, renewal, renewalYear }: PageProps) {
     const [step, setStep] = useState(0);
     const totalSteps = ADHESION_STEPS.length;
     const [stepErrors, setStepErrors] = useState<Record<string, string>>({});
-    const [couponStatus, setCouponStatus] = useState<{ valid: boolean; message: string; discount_cents: number } | null>(() => {
+    const [couponStatus, setCouponStatus] = useState<{ valid: boolean; message: string; discount_cents: number; is_for_renewal?: boolean } | null>(() => {
         if (prefillData?.coupon_code) {
             const discountCents = prefillData.coupon_discount_cents ?? 0;
             return {
@@ -533,8 +536,8 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
             headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         })
             .then((res) => res.json())
-            .then((json: { valid: boolean; message: string; discount_cents?: number }) => {
-                setCouponStatus({ valid: json.valid, message: json.message, discount_cents: json.discount_cents ?? 0 });
+            .then((json: { valid: boolean; message: string; discount_cents?: number; is_for_renewal?: boolean }) => {
+                setCouponStatus({ valid: json.valid, message: json.message, discount_cents: json.discount_cents ?? 0, is_for_renewal: json.is_for_renewal });
             })
             .catch(() => setCouponStatus({ valid: false, message: 'Erreur lors de la validation du coupon.', discount_cents: 0 }))
             .finally(() => setCouponChecking(false));
@@ -886,6 +889,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
                 </p>
             )}
             {!renewal && <PaymentBlockedAlert errors={errors} processing={processing} />}
+            {renewalYear !== undefined && step === 0 && <RenewalBanner renewalYear={renewalYear} className="mb-8" />}
             <AdhesionStepper currentStep={step} totalSteps={totalSteps} />
             {draftSaving && (
                 <p className="mb-3 text-center text-xs text-gray-400">Sauvegarde en cours…</p>
@@ -2115,6 +2119,14 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
                             {couponStatus && (
                                 <p className={`text-xs font-medium ${couponStatus.valid ? 'text-green-600' : 'text-red-600'}`}>
                                     {couponStatus.valid ? '✓ ' : '✗ '}{couponStatus.message}
+                                    {couponStatus.is_for_renewal && (
+                                        <>
+                                            {' '}
+                                            <Link href={forms.renewal.link()} className="underline underline-offset-2">
+                                                Recevoir mon lien
+                                            </Link>
+                                        </>
+                                    )}
                                 </p>
                             )}
                             {errors.coupon_code && <p className="text-xs text-red-600">{errors.coupon_code}</p>}
@@ -2220,7 +2232,7 @@ function AdhesionForm({ membershipFeeCents, prefillData, defaultCouponCode, rene
     );
 }
 
-export default function AdhesionPage({ membershipFeeCents, prefillData, defaultCouponCode, renewal }: PageProps) {
+export default function AdhesionPage({ membershipFeeCents, prefillData, defaultCouponCode, renewal, renewalYear }: PageProps) {
     return (
         <>
             <Head title={renewal ? `Renouvellement ${renewal.year} - Syndicat National des Aidants` : 'Adhesion - Syndicat National des Aidants'}>
@@ -2254,11 +2266,11 @@ export default function AdhesionPage({ membershipFeeCents, prefillData, defaultC
                 </div>
 
                 <div className="mx-auto max-w-4xl px-6 pb-20">
-                    <AdhesionForm membershipFeeCents={membershipFeeCents} prefillData={prefillData} defaultCouponCode={defaultCouponCode} renewal={renewal} />
+                    <AdhesionForm membershipFeeCents={membershipFeeCents} prefillData={prefillData} defaultCouponCode={defaultCouponCode} renewal={renewal} renewalYear={renewalYear} />
 
                     {!renewal && (
                     <p className="mt-8 text-center text-xs text-gray-400">
-                        Déjà adhérent(e) ?{' '}
+                        Vous avez déjà envoyé ce formulaire ?{' '}
                         <Link
                             href="/mes-formulaires"
                             className="font-medium text-sna-teal underline-offset-2 hover:underline"

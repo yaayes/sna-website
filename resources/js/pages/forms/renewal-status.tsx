@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import PublicSiteHeader from '@/components/public-site-header';
+import { link as renewalLink } from '@/routes/forms/renewal';
 
 type PageProps =
     | { status: 'invalid' | 'payment_unconfirmed' }
@@ -12,6 +13,7 @@ type PageProps =
 
 export default function RenewalStatusPage(props: PageProps) {
     const isRenewed = props.status === 'renewed';
+    const isInvalid = props.status === 'invalid';
     const isUnconfirmed = props.status === 'payment_unconfirmed';
 
     return (
@@ -40,7 +42,7 @@ export default function RenewalStatusPage(props: PageProps) {
                             ? `Vous êtes membre du Syndicat National des Aidants pour l'année ${props.year}. Vous n'avez rien d'autre à faire, merci de votre soutien !`
                             : isUnconfirmed
                               ? 'Ouvrez de nouveau le lien de renouvellement reçu par email : il vous indiquera où en est votre adhésion, et vous pourrez réessayer si besoin.'
-                              : "Il a expiré ou l'adresse est incomplète. Ouvrez de nouveau le lien depuis l'email reçu, ou contactez-nous pour en obtenir un autre."}
+                              : "Il a expiré ou l'adresse est incomplète. Ouvrez de nouveau le lien depuis l'email reçu, ou demandez-en un autre."}
                     </p>
 
                     {isRenewed && props.donationFailed && (
@@ -51,6 +53,15 @@ export default function RenewalStatusPage(props: PageProps) {
                             Le paiement de votre don n'a pas abouti : il n'a pas
                             été débité. Votre adhésion n'est pas concernée.
                         </p>
+                    )}
+
+                    {isInvalid && (
+                        <Link
+                            href={renewalLink()}
+                            className="mx-auto block w-fit rounded-full bg-sna-teal px-6 py-3 text-sm font-bold text-white transition hover:bg-sna-teal-dark"
+                        >
+                            Recevoir un nouveau lien
+                        </Link>
                     )}
 
                     <Link

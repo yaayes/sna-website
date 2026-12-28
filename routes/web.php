@@ -20,10 +20,12 @@ use App\Http\Controllers\Forms\MoiAussiFormController;
 use App\Http\Controllers\Forms\PartenaireFormController;
 use App\Http\Controllers\Forms\RejoindreSnaFormController;
 use App\Http\Controllers\Forms\RenewalController;
+use App\Http\Controllers\Forms\RenewalLinkController;
 use App\Http\Controllers\Forms\SoutienFormController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PressArticleController;
 use App\Http\Controllers\RepresentantController;
+use App\Models\Membership;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Route;
 
@@ -78,6 +80,7 @@ Route::get('/rejoindre', fn () => inertia('rejoindre', [
         'description' => 'Adhérez au Syndicat National des Aidants et rejoignez des milliers d\'aidants familiaux qui agissent ensemble pour faire reconnaître leurs droits.',
         'canonical' => route('rejoindre'),
     ],
+    'renewalYear' => Membership::renewalYear(),
 ]))->name('rejoindre');
 Route::get('/nos-actions', [ActionController::class, 'index'])->name('actions.index');
 Route::get('/nos-actions/{action:slug}', [ActionController::class, 'show'])->name('actions.show');
@@ -90,6 +93,7 @@ Route::get('/formulaire/adhesion', [AidantAdhesionFormController::class, 'show']
 Route::get('/formulaire/adhesion/validate-coupon', [AidantAdhesionFormController::class, 'validateCoupon'])->name('forms.adhesion.validate-coupon');
 Route::post('/formulaire/adhesion/draft', [AidantAdhesionFormController::class, 'saveDraft'])->name('forms.adhesion.draft.save');
 Route::get('/formulaire/adhesion/draft', [AidantAdhesionFormController::class, 'fetchDraft'])->name('forms.adhesion.draft.fetch');
+Route::get('/formulaire/renouvellement', [RenewalLinkController::class, 'show'])->name('forms.renewal.link');
 Route::get('/formulaire/renouvellement/coupon', [RenewalController::class, 'validateCoupon'])->name('forms.renewal.validate-coupon');
 Route::get('/formulaire/renouvellement/{member}/{year}', [RenewalController::class, 'show'])->whereNumber(['member', 'year'])->name('forms.renewal.page');
 Route::get('/formulaire/soutien', [SoutienFormController::class, 'show'])->name('forms.soutien.page');
@@ -99,6 +103,7 @@ Route::inertia('/formulaire/contact', 'forms/contact')->name('forms.contact.page
 
 // Form submissions (no auth required)
 Route::post('/formulaire/adhesion', [AidantAdhesionFormController::class, 'store'])->middleware('throttle:20,1,payment-forms')->name('forms.adhesion.store');
+Route::post('/formulaire/renouvellement', [RenewalLinkController::class, 'send'])->name('forms.renewal.link.send');
 Route::post('/formulaire/renouvellement/{member}/{year}', [RenewalController::class, 'store'])->whereNumber(['member', 'year'])->name('forms.renewal.store');
 Route::post('/formulaire/soutien', [SoutienFormController::class, 'store'])->middleware('throttle:20,1,payment-forms')->name('forms.soutien.store');
 Route::post('/formulaire/partenaire', [PartenaireFormController::class, 'store'])->middleware('throttle:20,1,payment-forms')->name('forms.partenaire.store');

@@ -66,6 +66,7 @@ class CouponScopeTest extends TestCase
             ->assertJson([
                 'valid' => false,
                 'message' => "Ce code coupon est réservé au renouvellement d'adhésion : utilisez le lien reçu par email.",
+                'is_for_renewal' => true,
             ]);
     }
 
