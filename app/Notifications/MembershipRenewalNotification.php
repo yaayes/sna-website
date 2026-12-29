@@ -9,6 +9,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 /**
@@ -36,6 +37,15 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
     ) {}
 
     /**
+     * Where the magazine attached to the invitation is stored, on the private disk: it is meant for
+     * members, so it is neither in the public repository nor in the public folder.
+     */
+    public static function magazinePath(int $year): string
+    {
+        return 'magazine-'.($year - 1).'.pdf';
+    }
+
+    /**
      * @return array<int, string>
      */
     public function via(object $notifiable): array
@@ -56,17 +66,17 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
         $coupon = Coupon::validSentInEmail();
         $feeCents = (int) config('cawl.membership_fee_cents');
         $discountCents = min($feeCents, $coupon?->discount_cents ?? 0);
+        $isInvitation = ! $this->isRequested && ! $this->isReminder;
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject(match (true) {
                 $this->isRequested => "Votre lien pour renouveler votre adhésion au SNA pour {$this->year}",
                 $this->isReminder => "Rappel : votre adhésion au SNA pour {$this->year}",
-                default => "Renouvelez votre adhésion au SNA pour {$this->year}",
+                default => "En {$this->year}, votre adhésion fait la différence !",
             })
-            ->view('emails.membership-renewal', [
+            ->view($isInvitation ? 'emails.membership-renewal-invitation' : 'emails.membership-renewal', [
                 'prenom' => $this->member->prenom,
                 'year' => $this->year,
-                'isReminder' => $this->isReminder,
                 'isRequested' => $this->isRequested,
                 'renewalUrl' => $this->member->renewalUrl($this->year),
                 'fee' => $this->euros($feeCents),
@@ -78,6 +88,15 @@ class MembershipRenewalNotification extends Notification implements ShouldQueue
                 // A coupon stops working at the start of its expiry date.
                 'couponLastDay' => $coupon?->expires_at?->subSecond()->locale('fr')->isoFormat('LL'),
             ]);
+
+        if ($isInvitation) {
+            $mail->attach(Storage::disk('local')->path(self::magazinePath($this->year)), [
+                'as' => 'Magazine SNA '.($this->year - 1).'.pdf',
+                'mime' => 'application/pdf',
+            ]);
+        }
+
+        return $mail;
     }
 
     /**

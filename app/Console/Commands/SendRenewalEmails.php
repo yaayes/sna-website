@@ -11,6 +11,8 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Number;
 
 class SendRenewalEmails extends Command
 {
@@ -65,6 +67,14 @@ class SendRenewalEmails extends Command
             return self::FAILURE;
         }
 
+        $magazine = MembershipRenewalNotification::magazinePath($year);
+
+        if (! $this->option('reminder') && ! Storage::disk('local')->exists($magazine)) {
+            $this->error('The magazine to attach is missing. Copy it to '.Storage::disk('local')->path($magazine));
+
+            return self::FAILURE;
+        }
+
         if ($this->option('email') !== null) {
             return $this->sendTest($year, (string) $this->option('email'));
         }
@@ -81,8 +91,9 @@ class SendRenewalEmails extends Command
             ['Applied on the page', match (true) {
                 $coupon === null => '-',
                 $coupon->is_default => 'automatically',
-                default => 'no, the email asks members to type the code',
+                default => 'no, members must type the code',
             }],
+            ['Attachment', $this->option('reminder') ? 'none' : $magazine.' ('.Number::fileSize(Storage::disk('local')->size($magazine), 1).')'],
             ['Links open on', config('app.url')],
             ['Time needed', (int) ceil($memberIds->count() / $perMinute)." min at {$perMinute} per minute"],
         ]);
