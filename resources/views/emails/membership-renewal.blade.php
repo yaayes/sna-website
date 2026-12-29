@@ -33,21 +33,12 @@
             Aidants pour {{ $year }}. Le voici : cela ne prend que quelques minutes.
         </p>
         <p>Si vous n'avez pas fait cette demande, ignorez simplement cet email.</p>
-    @elseif ($isReminder)
+    @else
         <p>
             Nous vous avons écrit récemment au sujet de votre adhésion au Syndicat National des Aidants.
             Sauf erreur de notre part, vous ne l'avez pas encore renouvelée pour {{ $year }}.
         </p>
         <p>Il est encore temps de le faire, et cela ne prend que quelques minutes.</p>
-    @else
-        <p>
-            Merci d'avoir rejoint le Syndicat National des Aidants. Chaque adhésion compte pour faire
-            entendre la voix des aidants.
-        </p>
-        <p>
-            L'adhésion au SNA est valable pour une année civile. Pour rester membre en {{ $year }}, nous vous
-            invitons à renouveler la vôtre. Cela ne prend que quelques minutes.
-        </p>
     @endif
 
     <p>

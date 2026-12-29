@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
@@ -26,6 +27,7 @@ class SendRenewalEmailsCommandTest extends TestCase
 
         $this->travelTo('2026-12-28 10:00');
         Notification::fake();
+        Storage::fake('local')->put('magazine-2026.pdf', '%PDF-1.4 magazine');
         config(['cawl.membership_fee_cents' => 2000]);
         Coupon::factory()->forRenewal()->asDefault()->sentInEmail()->create(['code' => 'RENOUV10', 'discount_cents' => 1000]);
     }
@@ -91,6 +93,26 @@ class SendRenewalEmailsCommandTest extends TestCase
 
         $this->send(1, ['--without-coupon' => true]);
         $this->assertSame(['marie@exemple.fr'], $this->emailedAddresses());
+    }
+
+    public function test_campaign_and_tests_need_the_magazine_but_reminders_do_not(): void
+    {
+        $this->member('marie@exemple.fr');
+        $this->send(1);
+        $this->travel(8)->days();
+        $this->member('paul@exemple.fr');
+        Storage::disk('local')->delete('magazine-2026.pdf');
+        Notification::fake();
+
+        $this->artisan('app:send-renewal-emails', ['year' => 2027])
+            ->expectsOutputToContain('The magazine to attach is missing.')
+            ->assertFailed();
+        $this->artisan('app:send-renewal-emails', ['year' => 2027, '--email' => 'paul@exemple.fr'])->assertFailed();
+        Notification::assertNothingSent();
+
+        $this->send(1, ['--reminder' => true]);
+        $this->assertSame(['marie@exemple.fr'], $this->emailedAddresses());
+        $this->assertSame([], $this->sentNotifications()->first()->toMail(new AnonymousNotifiable)->attachments);
     }
 
     public function test_default_coupon_alone_is_not_enough_for_the_campaign(): void
@@ -183,14 +205,65 @@ class SendRenewalEmailsCommandTest extends TestCase
 
     // ─── Email ──────────────────────────────────────────────────────────────────
 
-    public function test_email_shows_the_price_and_a_working_personal_link(): void
+    public function test_invitation_has_the_presidents_message_the_magazine_and_a_working_personal_link(): void
     {
-        Coupon::query()->update(['expires_at' => '2027-02-01']);
         $member = $this->member('marie@exemple.fr', attributes: ['prenom' => 'Marie']);
         $mail = (new MembershipRenewalNotification($member, 2027))->toMail(new AnonymousNotifiable);
         $html = (string) $mail->render();
 
-        $this->assertSame('Renouvelez votre adhésion au SNA pour 2027', $mail->subject);
+        $this->assertSame('En 2027, votre adhésion fait la différence !', $mail->subject);
+        $this->assertStringContainsString('Bonjour Marie', $html);
+        $this->assertStringContainsString('notre magazine annuel 2026', $html);
+        $this->assertStringContainsString('<strong>10 € au lieu de 20 €</strong> avec le code exclusif <strong>RENOUV10</strong>', $html);
+        $this->assertStringContainsString('Il est appliqué automatiquement', $html);
+        $this->assertStringNotContainsString('valable jusqu', $html);
+        $this->assertStringContainsString('Sonia JABRI', $html);
+        $this->assertSame([[
+            'file' => Storage::disk('local')->path('magazine-2026.pdf'),
+            'options' => ['as' => 'Magazine SNA 2026.pdf', 'mime' => 'application/pdf'],
+        ]], $mail->attachments);
+
+        preg_match('/href="([^"]+)" class="cta-button"/', $html, $matches);
+        $this->assertStringContainsString(">{$matches[1]}</a>", $html);
+        $this->get(html_entity_decode($matches[1]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->component('forms/adhesion')->where('renewal.year', 2027));
+    }
+
+    public function test_invitation_asks_to_type_a_code_that_the_page_does_not_apply(): void
+    {
+        Coupon::query()->update(['is_default' => false, 'expires_at' => '2027-02-01']);
+        $email = new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027);
+
+        $html = (string) $email->toMail(new AnonymousNotifiable)->render();
+        $this->assertStringContainsString('Saisissez-le dans le champ', $html);
+        $this->assertStringContainsString('31 janvier 2027', $html);
+        $this->assertStringNotContainsString('appliqué automatiquement', $html);
+        $this->assertStringNotContainsString('à la place', $html);
+
+        Coupon::factory()->forRenewal()->asDefault()->create(['code' => 'AUTRE5', 'discount_cents' => 500]);
+
+        $html = (string) $email->toMail(new AnonymousNotifiable)->render();
+        $this->assertStringContainsString('à la place de celui qui y figure déjà', $html);
+        $this->assertStringNotContainsString('AUTRE5', $html);
+    }
+
+    public function test_invitation_does_not_mention_a_code_when_no_coupon_is_valid(): void
+    {
+        Coupon::query()->update(['is_active' => false]);
+        $mail = (new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027))->toMail(new AnonymousNotifiable);
+
+        $this->assertStringNotContainsString('code exclusif', (string) $mail->render());
+    }
+
+    public function test_reminder_shows_the_price_and_a_working_personal_link(): void
+    {
+        Coupon::query()->update(['expires_at' => '2027-02-01']);
+        $member = $this->member('marie@exemple.fr', attributes: ['prenom' => 'Marie']);
+        $mail = (new MembershipRenewalNotification($member, 2027, isReminder: true))->toMail(new AnonymousNotifiable);
+        $html = (string) $mail->render();
+
+        $this->assertSame('Rappel : votre adhésion au SNA pour 2027', $mail->subject);
         $this->assertStringContainsString('Bonjour Marie', $html);
         $this->assertStringContainsString('20 €', $html);
         $this->assertStringContainsString('RENOUV10', $html);
@@ -208,7 +281,7 @@ class SendRenewalEmailsCommandTest extends TestCase
     public function test_email_asks_to_type_a_coupon_that_the_page_does_not_apply(): void
     {
         Coupon::query()->update(['is_default' => false]);
-        $email = new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027);
+        $email = new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027, isReminder: true);
 
         $html = (string) $email->toMail(new AnonymousNotifiable)->render();
         $this->assertStringContainsString('saisissez le code <strong>RENOUV10</strong>', $html);
@@ -228,6 +301,7 @@ class SendRenewalEmailsCommandTest extends TestCase
     public function test_campaign_is_only_for_the_year_the_website_renews(string $date, int $refusedYear, int $acceptedYear): void
     {
         $this->travelTo($date);
+        Storage::disk('local')->put('magazine-'.($acceptedYear - 1).'.pdf', '%PDF-1.4 magazine');
 
         $this->artisan('app:send-renewal-emails', ['year' => $refusedYear, '--dry-run' => true])
             ->expectsOutputToContain("Members can only renew for {$acceptedYear}")
@@ -237,7 +311,7 @@ class SendRenewalEmailsCommandTest extends TestCase
 
     public function test_email_only_asks_to_pay_when_something_is_left_to_pay(): void
     {
-        $email = new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027);
+        $email = new MembershipRenewalNotification($this->member('marie@exemple.fr'), 2027, isReminder: true);
 
         $this->assertStringContainsString('puis de régler votre cotisation', (string) $email->toMail(new AnonymousNotifiable)->render());
 
