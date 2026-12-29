@@ -35,6 +35,11 @@
         <a href="{{ $renewalUrl }}" class="cta-button" style="color: #ffffff;">JE RENOUVELLE MON ADHÉSION POUR {{ $year }}</a>
     </p>
 
+    <p class="text-muted">
+        Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur&nbsp;:<br>
+        <a href="{{ $renewalUrl }}" class="link" style="word-break: break-all;">{{ $renewalUrl }}</a>
+    </p>
+
     <p>Quelques clics suffisent&nbsp;: vos informations sont déjà préremplies.</p>
 
     @if ($couponCode)

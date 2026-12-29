@@ -224,6 +224,7 @@ class SendRenewalEmailsCommandTest extends TestCase
         ]], $mail->attachments);
 
         preg_match('/href="([^"]+)" class="cta-button"/', $html, $matches);
+        $this->assertStringContainsString(">{$matches[1]}</a>", $html);
         $this->get(html_entity_decode($matches[1]))
             ->assertOk()
             ->assertInertia(fn ($page) => $page->component('forms/adhesion')->where('renewal.year', 2027));
